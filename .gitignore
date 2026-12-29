@@ -1,0 +1,29 @@
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+*~
+
+# Environment & secrets
+.env*
+
+# Personal financial data & exports (NEVER commit real bank statements or JSON backups)
+*.json
+!mock-data.json
+*.csv
+*.ofx
+*.qfx
+*.xlsx
+*.xls
+*.pdf
+backups/
+exports/
+
+# Logs & temporary files
+*.log
+tmp/
+.agents/
+node_modules/

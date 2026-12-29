@@ -1,0 +1,1068 @@
+/**
+ * js/recurring.js - Recurring Monthly Expenses & Smart Suggestions Engine
+ * Part of Personal Finance Dashboard (PFD)
+ *
+ * Responsibilities:
+ * - Registers on window.PFD.Recurring (and module.exports / globalThis)
+ * - Computes monthly recurring budget and discretionary spending allowance
+ * - Executes the Smart Suggestion Engine against imported transactions:
+ *   - Paused subscriptions leak detector (checks renewal cadence lookback window)
+ *   - Candidate detector: repeated unbudgeted merchants (Spotify, Netflix, YouTube, Apple, Google One, Amazon Prime, etc.)
+ * - Suggestion Actions: Accept, Edit, Dismiss
+ * - Full manual CRUD: Add recurring item, edit, delete, toggle active/inactive
+ */
+
+(function(global) {
+  'use strict';
+
+  // Generic default constants
+  const DEFAULT_TAKE_HOME = 0;
+  const DEFAULT_REFERENCE_DATE = new Date().toISOString().slice(0, 10);
+
+  const CADENCE_LOOKBACK_DAYS = {
+    'monthly': 35,
+    'quarterly': 100,
+    'bi-annually': 195,
+    'annually': 380
+  };
+
+  const VALID_CADENCES = ['monthly', 'quarterly', 'bi-annually', 'annually'];
+  const VALID_GROUPS = ['fixed', 'investment', 'variable', 'subscription'];
+
+  const SUBSCRIPTION_KEYWORDS = {
+    'sub_spotify': 'spotify',
+    'sub_netflix': 'netflix',
+    'sub_youtube': 'youtube',
+    'sub_disney': 'disney',
+    'sub_apple': 'apple',
+    'sub_icloud': 'icloud',
+    'sub_google_one': 'google one',
+    'sub_amazon_prime': 'amazon prime'
+  };
+
+  function getDynamicReferenceDate(transactions = []) {
+    const today = new Date().toISOString().slice(0, 10);
+    let maxDate = today;
+    if (Array.isArray(transactions)) {
+      for (let i = 0; i < transactions.length; i++) {
+        const entry = transactions[i];
+        const t = entry && (entry.tx || entry);
+        const d = t && typeof t.date === 'string' ? t.date.slice(0, 10) : '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > maxDate) {
+          maxDate = d;
+        }
+      }
+    }
+    return maxDate;
+  }
+
+  const Recurring = {
+    DEFAULT_TAKE_HOME,
+    DEFAULT_REFERENCE_DATE,
+    CADENCE_LOOKBACK_DAYS,
+    VALID_CADENCES,
+    VALID_GROUPS,
+
+    /**
+     * Evaluate whether a subscription is active, paused with active charges (leak),
+     * or successfully cancelled based on its renewal cadence lookback window.
+     * @param {Object} item - Recurring subscription item
+     * @param {Array} transactions - Transaction history
+     * @param {string} [referenceDate] - Reference date (YYYY-MM-DD, defaults to latest transaction date)
+     * @returns {Object} `{ status: 'active'|'cancelled'|'paused_leak', cancelled: boolean, isLeak: boolean, latestChargeDate: string|null, daysElapsed: number|null, windowDays: number, cadence: string, matchingCharges: Array }`
+     */
+    evaluateSubscriptionStatus(item, transactions = [], referenceDate = null) {
+      const effectiveRefDate = (typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(referenceDate))
+        ? referenceDate
+        : getDynamicReferenceDate(transactions);
+      if (!item || typeof item !== 'object') {
+        return {
+          status: 'cancelled',
+          cancelled: true,
+          isLeak: false,
+          latestChargeDate: null,
+          daysElapsed: null,
+          windowDays: 35,
+          cadence: 'monthly',
+          matchingCharges: []
+        };
+      }
+
+      const cadence = VALID_CADENCES.includes(item.cadence) ? item.cadence : 'monthly';
+      const windowDays = CADENCE_LOOKBACK_DAYS[cadence] || 35;
+      const isPaused = item.active === false || Number(item.amount || 0) === 0;
+
+      // Determine search keyword
+      const rawName = String(item.name || '').toLowerCase();
+      let keyword = SUBSCRIPTION_KEYWORDS[item.id] || '';
+      if (!keyword) {
+        if (rawName.includes('spotify')) keyword = 'spotify';
+        else if (rawName.includes('netflix')) keyword = 'netflix';
+        else if (rawName.includes('youtube')) keyword = 'youtube';
+        else if (rawName.includes('disney')) keyword = 'disney';
+        else if (rawName.includes('apple')) keyword = 'apple';
+        else if (rawName.includes('icloud')) keyword = 'icloud';
+        else if (rawName.includes('google one')) keyword = 'google one';
+        else if (rawName.includes('amazon prime')) keyword = 'amazon prime';
+        else keyword = rawName.split('(')[0].trim();
+      }
+
+      const txList = Array.isArray(transactions) ? transactions : [];
+      const matchingCharges = [];
+      if (keyword) {
+        for (let i = 0; i < txList.length; i++) {
+          const entry = txList[i];
+          if (!entry) continue;
+          // Support pre-indexed { tx, text } entries or raw transaction objects
+          const t = entry.tx || entry;
+          if (Number(t.amount) >= 0 || t.isInternal) continue;
+          const text = entry.text !== undefined
+            ? entry.text
+            : `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase();
+          if (text.includes(keyword)) {
+            matchingCharges.push(t);
+          }
+        }
+        if (matchingCharges.length > 1) {
+          matchingCharges.sort((a, b) => {
+            const da = a.date || '';
+            const db = b.date || '';
+            return db > da ? 1 : (db < da ? -1 : 0);
+          });
+        }
+      }
+
+      const latestTx = matchingCharges.length > 0 ? matchingCharges[0] : null;
+      const latestChargeDate = latestTx ? latestTx.date : null;
+
+      let daysElapsed = null;
+      if (latestChargeDate) {
+        const refMs = new Date(`${effectiveRefDate}T12:00:00Z`).getTime();
+        const txMs = new Date(`${latestChargeDate}T12:00:00Z`).getTime();
+        if (!isNaN(refMs) && !isNaN(txMs)) {
+          daysElapsed = Math.round((refMs - txMs) / (1000 * 60 * 60 * 24));
+        }
+      }
+
+      if (!isPaused) {
+        return {
+          status: 'active',
+          cancelled: false,
+          isLeak: false,
+          latestChargeDate,
+          daysElapsed,
+          windowDays,
+          cadence,
+          matchingCharges
+        };
+      }
+
+      // Subscription is paused / 0 CZK: check if charge occurred within the last billing cycle window
+      const withinWindow = daysElapsed !== null && daysElapsed >= 0 && daysElapsed <= windowDays;
+      if (withinWindow) {
+        return {
+          status: 'paused_leak',
+          cancelled: false,
+          isLeak: true,
+          latestChargeDate,
+          daysElapsed,
+          windowDays,
+          cadence,
+          matchingCharges
+        };
+      }
+
+      // No charge in the last billing cycle -> Successfully Cancelled
+      return {
+        status: 'cancelled',
+        cancelled: true,
+        isLeak: false,
+        latestChargeDate,
+        daysElapsed,
+        windowDays,
+        cadence,
+        matchingCharges
+      };
+    },
+
+    /**
+     * Compute monthly averages for Variable Expenses (Groceries, Housing non-rent, Transportation)
+     * directly from CSV transaction history.
+     * @param {Array} transactions
+     * @returns {{ groceries: number, housing: number, transportation: number, total: number }}
+     */
+    computeVariableAveragesFromCSV(transactions = []) {
+      const txList = Array.isArray(transactions) ? transactions : [];
+      if (txList.length === 0) {
+        return { groceries: 0, housing: 0, transportation: 0, total: 0 };
+      }
+
+      let groceriesSum = 0;
+      const groceriesMonths = new Set();
+      let transportSum = 0;
+      const transportMonths = new Set();
+      let housingSum = 0;
+      const housingMonths = new Set();
+
+      for (const tx of txList) {
+        if (!tx || tx.isInternal || Number(tx.amount) >= 0) continue;
+        const absAmt = Math.abs(Number(tx.amount) || 0);
+        const ym = typeof tx.date === 'string' && tx.date.length >= 7 ? tx.date.slice(0, 7) : null;
+        const cat = String(tx.category || '').toLowerCase();
+        const text = `${tx.description || ''} ${tx.merchant || ''} ${tx.notes || ''}`.toLowerCase();
+
+        if (cat === 'groceries') {
+          groceriesSum += absAmt;
+          if (ym) groceriesMonths.add(ym);
+        } else if (cat === 'transport & mobility' || cat === 'transportation') {
+          transportSum += absAmt;
+          if (ym) transportMonths.add(ym);
+        } else if (cat === 'housing') {
+          // Exclude Rent standing orders
+          const isRentOrder = text.includes('rent') || text.includes('nájem') || text.includes('najem');
+          if (!isRentOrder) {
+            housingSum += absAmt;
+            if (ym) housingMonths.add(ym);
+          }
+        }
+      }
+
+      const groceries = groceriesMonths.size > 0 ? Math.round(groceriesSum / groceriesMonths.size) : 0;
+      const housing = housingMonths.size > 0 ? Math.round(housingSum / housingMonths.size) : 0;
+      const transportation = transportMonths.size > 0 ? Math.round(transportSum / transportMonths.size) : 0;
+
+      return {
+        groceries,
+        housing,
+        transportation,
+        total: groceries + housing + transportation
+      };
+    },
+
+    /**
+     * Compute salary statistics from transactions categorized as 'Salary' over a rolling window (default 6 months).
+     * @param {Array} transactions
+     * @param {Object} [rates]
+     * @param {number} [rollingMonths=6]
+     * @returns {{ averageMonthlySalary: number, totalSalary: number, monthsCount: number, txCount: number }}
+     */
+    computeSalaryStats(transactions = [], rates = null, rollingMonths = 6) {
+      const txList = Array.isArray(transactions) ? transactions : [];
+      const Models = (global.PFD && global.PFD.Models) || null;
+      const monthlyTotals = new Map();
+      let undatedTotal = 0;
+      let undatedCount = 0;
+
+      for (const tx of txList) {
+        if (!tx || tx.isDeleted || tx.isInternal) continue;
+        const amt = Number(tx.amount);
+        if (!(amt > 0)) continue;
+        if (String(tx.category || '').trim().toLowerCase() !== 'salary') continue;
+
+        let amtCzk = amt;
+        const curr = tx.currency || 'CZK';
+        if (curr !== 'CZK' && Models && typeof Models.convertCurrency === 'function') {
+          amtCzk = Models.convertCurrency(amt, curr, 'CZK', rates);
+        }
+
+        if (typeof tx.date === 'string' && tx.date.length >= 7) {
+          const ym = tx.date.slice(0, 7);
+          const entry = monthlyTotals.get(ym) || { total: 0, count: 0 };
+          entry.total += amtCzk;
+          entry.count += 1;
+          monthlyTotals.set(ym, entry);
+        } else {
+          undatedTotal += amtCzk;
+          undatedCount += 1;
+        }
+      }
+
+      if (monthlyTotals.size === 0) {
+        const monthsCount = undatedCount;
+        const averageMonthlySalary = monthsCount > 0 ? Math.round((undatedTotal / monthsCount) * 100) / 100 : 0;
+        return {
+          averageMonthlySalary,
+          totalSalary: Math.round(undatedTotal * 100) / 100,
+          monthsCount,
+          txCount: undatedCount
+        };
+      }
+
+      const maxWindow = typeof rollingMonths === 'number' && rollingMonths > 0 ? Math.floor(rollingMonths) : 6;
+      const sortedMonths = Array.from(monthlyTotals.keys()).sort((a, b) => b.localeCompare(a));
+      const windowMonths = sortedMonths.slice(0, maxWindow);
+
+      let totalSalary = 0;
+      let txCount = 0;
+      for (const ym of windowMonths) {
+        const entry = monthlyTotals.get(ym);
+        totalSalary += entry.total;
+        txCount += entry.count;
+      }
+
+      const monthsCount = windowMonths.length;
+      const averageMonthlySalary = monthsCount > 0 ? Math.round((totalSalary / monthsCount) * 100) / 100 : 0;
+
+      return {
+        averageMonthlySalary,
+        totalSalary: Math.round(totalSalary * 100) / 100,
+        monthsCount,
+        txCount
+      };
+    },
+
+    /**
+     * Compute average monthly salary in CZK from transactions categorized as 'Salary'.
+     * @param {Array} transactions
+     * @param {Object} [rates]
+     * @returns {number}
+     */
+    computeAverageSalary(transactions = [], rates = null) {
+      return this.computeSalaryStats(transactions, rates).averageMonthlySalary;
+    },
+
+    /**
+     * Calculate monthly budget and Discretionary Budget breakdown.
+     * Formula:
+     *   Discretionary Budget = (Salary + Active Family Contributions) - Fixed Expenses - Investments - Variable Expenses
+     *   Discretionary (After Subs) = Discretionary Budget - Subscriptions
+     * @param {Array|Object} recurringState - Array of recurring items or state object with .recurring and .transactions
+     * @param {string|boolean} [currencyOrUnused='CZK'] - Target currency ('CZK' or 'EUR') or legacy unused flag
+     * @param {string|Object} [activeCurrencyOrRates='CZK'] - Target currency or exchange rates dictionary
+     * @param {Object} [ratesArg] - Exchange rates dictionary
+     * @returns {Object} Budget breakdown object
+     */
+    calculateBudget(recurringState, currencyOrUnused, activeCurrencyOrRates, ratesArg) {
+      let activeCurrency = 'CZK';
+      let rates = ratesArg;
+      if (typeof currencyOrUnused === 'string') {
+        activeCurrency = currencyOrUnused;
+        rates = activeCurrencyOrRates;
+      } else if (typeof activeCurrencyOrRates === 'string') {
+        activeCurrency = activeCurrencyOrRates;
+      } else if (activeCurrencyOrRates && typeof activeCurrencyOrRates === 'object') {
+        rates = activeCurrencyOrRates;
+      }
+
+      // 1. Resolve items array and base take-home pay
+      let items = [];
+      let baseTakeHome = DEFAULT_TAKE_HOME;
+      let salaryMonthsCount = 0;
+      let salaryTxCount = 0;
+
+      if (Array.isArray(recurringState)) {
+        items = recurringState;
+      } else if (recurringState && typeof recurringState === 'object') {
+        items = Array.isArray(recurringState.recurring) ? recurringState.recurring : [];
+        if (recurringState.budgetBaseline) {
+          if (typeof recurringState.budgetBaseline.takeHomePay === 'number') {
+            baseTakeHome = recurringState.budgetBaseline.takeHomePay;
+          }
+        }
+        if (Array.isArray(recurringState.transactions)) {
+          const salaryStats = this.computeSalaryStats(recurringState.transactions, rates);
+          salaryMonthsCount = salaryStats.monthsCount;
+          salaryTxCount = salaryStats.txCount;
+          if (recurringState.useDynamicSalary !== false && salaryStats.monthsCount > 0) {
+            baseTakeHome = salaryStats.averageMonthlySalary;
+          }
+        }
+      }
+
+      const familyList = (recurringState && typeof recurringState === 'object' && Array.isArray(recurringState.familyContributions))
+        ? recurringState.familyContributions
+        : [];
+      const activeFamilyList = familyList.filter(c => c && c.active !== false);
+      const familyContribTotal = activeFamilyList.reduce((sum, c) => sum + Math.max(0, Number(c.amount) || 0), 0);
+
+      // 2. Compute total inflow (salary + active family member contributions)
+      const takeHome = baseTakeHome + familyContribTotal;
+
+      // 3. Compute group sums (active items only, normalized to CZK base before target currency conversion)
+      const Models = (global.PFD && global.PFD.Models) || null;
+      let fixedTotal = 0;
+      let investmentsTotal = 0;
+      let variableTotal = 0;
+      let subsTotal = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item || item.active === false) continue;
+        const rawAmount = typeof item.amount === 'number' ? item.amount : parseFloat(item.amount) || 0;
+        const itemCurr = String(item.currency || 'CZK').trim().toUpperCase();
+        const amount = (itemCurr !== 'CZK' && Models && typeof Models.convertCurrency === 'function')
+          ? Models.convertCurrency(rawAmount, itemCurr, 'CZK', rates)
+          : rawAmount;
+
+        if (item.group === 'fixed') {
+          fixedTotal += amount;
+        } else if (item.group === 'investment') {
+          investmentsTotal += amount;
+        } else if (item.group === 'variable') {
+          variableTotal += amount;
+        } else if (item.group === 'subscription') {
+          subsTotal += amount;
+        }
+      }
+
+      // 4. Discretionary Budget formulas
+      const totalCommitments = fixedTotal + investmentsTotal + variableTotal + subsTotal;
+      const discretionaryBudget = takeHome - fixedTotal - investmentsTotal - variableTotal;
+      const discretionaryAfterSubs = discretionaryBudget - subsTotal;
+
+      // 5. Currency conversion if target is not CZK
+      const shouldConvert = activeCurrency && activeCurrency !== 'CZK' && Models && typeof Models.convertCurrency === 'function';
+
+      const convert = (val) => {
+        if (!shouldConvert) return val;
+        return Models.convertCurrency(val, 'CZK', activeCurrency, rates);
+      };
+
+      const roundedSalary = Math.round(convert(baseTakeHome) * 100) / 100;
+      const roundedFamilyTotal = Math.round(convert(familyContribTotal) * 100) / 100;
+      const roundedTakeHome = Math.round(convert(takeHome) * 100) / 100;
+      const roundedDiscretionary = Math.round(convert(discretionaryBudget) * 100) / 100;
+      const roundedDiscretionaryAfterSubs = Math.round(convert(discretionaryAfterSubs) * 100) / 100;
+
+      return {
+        salary: roundedSalary,
+        salaryMonthsCount,
+        salaryTxCount,
+        familyContributionsTotal: roundedFamilyTotal,
+        activeFamilyCount: activeFamilyList.length,
+        totalFamilyCount: familyList.length,
+        takeHome: roundedTakeHome,
+        fixedTotal: Math.round(convert(fixedTotal) * 100) / 100,
+        investmentsTotal: Math.round(convert(investmentsTotal) * 100) / 100,
+        variableTotal: Math.round(convert(variableTotal) * 100) / 100,
+        subsTotal: Math.round(convert(subsTotal) * 100) / 100,
+        totalCommitments: Math.round(convert(totalCommitments) * 100) / 100,
+        discretionaryBudget: roundedDiscretionary,
+        discretionaryAfterSubs: roundedDiscretionaryAfterSubs,
+        // Backward-compatible aliases
+        guiltFreeBeforeSubs: roundedDiscretionary,
+        guiltFreeAfterSubs: roundedDiscretionaryAfterSubs,
+        currency: activeCurrency || 'CZK'
+      };
+    },
+
+    /**
+     * Smart Suggestion Engine
+     * Evaluates transaction history against current recurring budget to surface:
+     * - Active charges for subscriptions marked as paused (0) in budget ONLY if billed within their last cadence window
+     * - Unbudgeted recurring candidates (Spotify, Netflix, YouTube, Apple, iCloud, Google One, Amazon Prime, Disney+)
+     *
+     * @param {Array} transactions - Full transactions array
+     * @param {Array|Object} recurringState - Recurring items or application state
+     * @param {Array|string} [dismissedOrRefDate] - Optional dismissed IDs array or referenceDate string
+     * @returns {Array<Object>} List of actionable suggestions
+     */
+    generateSuggestions(transactions, recurringState, dismissedOrRefDate = null) {
+      if (!Array.isArray(transactions) || transactions.length === 0) {
+        return [];
+      }
+
+      let items = [];
+      let dismissedIds = [];
+      let referenceDate = null;
+
+      if (Array.isArray(dismissedOrRefDate)) {
+        dismissedIds = dismissedOrRefDate;
+      } else if (typeof dismissedOrRefDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dismissedOrRefDate)) {
+        referenceDate = dismissedOrRefDate;
+      }
+      if (!referenceDate) {
+        referenceDate = getDynamicReferenceDate(transactions);
+      }
+
+      if (Array.isArray(recurringState)) {
+        items = recurringState;
+      } else if (recurringState && typeof recurringState === 'object') {
+        items = Array.isArray(recurringState.recurring) ? recurringState.recurring : [];
+        if (recurringState.settings && Array.isArray(recurringState.settings.dismissedSuggestionIds)) {
+          dismissedIds = recurringState.settings.dismissedSuggestionIds;
+        }
+      }
+
+      const suggestions = [];
+
+      // Helper: O(1) lookup if suggestion is already dismissed
+      const dismissedSet = new Set(dismissedIds);
+      const isDismissed = (id) => dismissedSet.has(id);
+
+      // Single-pass pre-index of debit transactions with pre-lowercased text
+      const nonInternalDebits = [];
+      for (let i = 0; i < transactions.length; i++) {
+        const t = transactions[i];
+        if (!t || t.amount >= 0 || t.isInternal) continue;
+        nonInternalDebits.push({
+          tx: t,
+          text: `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase(),
+          descMerch: `${t.description || ''} ${t.merchant || ''}`.toLowerCase()
+        });
+      }
+
+      // Helper: find latest matching transaction in O(N) without sorting
+      const findLatestMatch = (list, predicate) => {
+        let latest = null;
+        let count = 0;
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          if (predicate(entry)) {
+            count++;
+            const d = entry.tx.date || '';
+            if (!latest || d > (latest.date || '')) {
+              latest = entry.tx;
+            }
+          }
+        }
+        return { latest, count };
+      };
+
+      // =========================================================================
+      // 1. PAUSED SUBSCRIPTIONS WITH ACTIVE CHARGES IN LAST BILLING CYCLE
+      // =========================================================================
+      for (let i = 0; i < items.length; i++) {
+        const existing = items[i];
+        if (!existing || existing.group !== 'subscription') continue;
+        if (!(existing.active === false || Number(existing.amount || 0) === 0)) continue;
+
+        const slug = String(existing.id || existing.name || i).toLowerCase().replace(/[^a-z0-9]+/g, '_');
+        const sugId = `sug_${slug}_active`;
+        if (isDismissed(sugId)) continue;
+
+        const evalStatus = this.evaluateSubscriptionStatus(existing, nonInternalDebits, referenceDate);
+        if (evalStatus.isLeak && evalStatus.matchingCharges.length > 0) {
+          const charges = evalStatus.matchingCharges;
+          const avg = charges.reduce((s, t) => s + Math.abs(t.amount), 0) / charges.length;
+          const suggestedAmount = Math.round(avg * 100) / 100;
+
+          suggestions.push({
+            id: sugId,
+            type: 'paused_active',
+            badge: 'Paused with Charges',
+            badgeType: 'purple',
+            title: `Activate ${existing.name}`,
+            merchant: existing.name,
+            targetItemId: existing.id,
+            group: 'subscription',
+            currentAmount: existing.amount,
+            suggestedAmount,
+            difference: suggestedAmount,
+            currency: existing.currency || 'CZK',
+            action: 'activate',
+            latestChargeDate: evalStatus.latestChargeDate,
+            daysElapsed: evalStatus.daysElapsed,
+            cadence: evalStatus.cadence,
+            reason: `${existing.name} is marked as paused, but was charged on ${evalStatus.latestChargeDate} (${evalStatus.daysElapsed} days ago, within ${evalStatus.cadence} ${evalStatus.windowDays}d cycle).`
+          });
+        }
+      }
+
+      // =========================================================================
+      // 2. NEW CANDIDATE DETECTOR (Generic Popular Subscriptions)
+      // =========================================================================
+      const candidateDefs = [
+        {
+          id: 'sug_candidate_spotify',
+          match: 'spotify',
+          title: 'Add Spotify to Subscriptions',
+          merchant: 'Spotify',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring music streaming charges detected for Spotify.'
+        },
+        {
+          id: 'sug_candidate_netflix',
+          match: 'netflix',
+          title: 'Add Netflix to Subscriptions',
+          merchant: 'Netflix',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring streaming charges detected for Netflix.'
+        },
+        {
+          id: 'sug_candidate_youtube',
+          match: 'youtube',
+          title: 'Add YouTube to Subscriptions',
+          merchant: 'YouTube',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring charges detected for YouTube.'
+        },
+        {
+          id: 'sug_candidate_apple',
+          match: 'apple.com/bill',
+          title: 'Add Apple Services to Subscriptions',
+          merchant: 'Apple',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring subscription charges detected for Apple.'
+        },
+        {
+          id: 'sug_candidate_google_one',
+          match: 'google one',
+          title: 'Add Google One to Subscriptions',
+          merchant: 'Google One',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring cloud storage charges detected for Google One.'
+        },
+        {
+          id: 'sug_candidate_amazon_prime',
+          match: 'amazon prime',
+          title: 'Add Amazon Prime to Subscriptions',
+          merchant: 'Amazon Prime',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring membership charges detected for Amazon Prime.'
+        },
+        {
+          id: 'sug_candidate_disney',
+          match: 'disney',
+          title: 'Add Disney+ to Subscriptions',
+          merchant: 'Disney+',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring streaming charges detected for Disney+.'
+        },
+        {
+          id: 'sug_candidate_icloud',
+          match: 'icloud',
+          title: 'Add iCloud to Subscriptions',
+          merchant: 'iCloud',
+          group: 'subscription',
+          paidFrom: 'credit',
+          reason: 'Recurring cloud storage charges detected for iCloud.'
+        }
+      ];
+
+      for (let i = 0; i < candidateDefs.length; i++) {
+        const cDef = candidateDefs[i];
+        if (isDismissed(cDef.id)) continue;
+
+        // Skip if already tracked in recurring budget
+        const alreadyTracked = items.some(r => r.name.toLowerCase().includes(cDef.match));
+        if (alreadyTracked) continue;
+
+        // Look for matching debit transactions (O(N) without sorting)
+        const { latest: latestCandidate, count: candidateCount } = findLatestMatch(
+          nonInternalDebits,
+          ({ descMerch }) => descMerch.includes(cDef.match)
+        );
+
+        if (latestCandidate && candidateCount > 0) {
+          const latestAmount = Math.abs(latestCandidate.amount);
+          const candidateCurrency = (latestCandidate.currency || 'EUR').toUpperCase();
+          suggestions.push({
+            id: cDef.id,
+            type: 'new_candidate',
+            badge: 'New Candidate',
+            badgeType: 'primary',
+            title: cDef.title,
+            merchant: cDef.merchant,
+            targetItemId: null,
+            group: cDef.group,
+            paidFrom: cDef.paidFrom,
+            currentAmount: 0,
+            suggestedAmount: latestAmount,
+            difference: latestAmount,
+            currency: candidateCurrency,
+            action: 'add',
+            reason: `${cDef.reason} (${candidateCount} transaction(s) found, latest: ${latestAmount} ${candidateCurrency}).`
+          });
+        }
+      }
+
+      return suggestions;
+    },
+
+    // Alias for PROJECT.md contract compatibility
+    generateSmartSuggestions(transactions, recurringState, dismissedOrRefDate = null) {
+      return this.generateSuggestions(transactions, recurringState, dismissedOrRefDate);
+    },
+
+    /**
+     * Accept a smart suggestion:
+     * - Updates existing recurring item or adds new item
+     * - Marks suggestion as handled/dismissed
+     * - Saves state to LocalStorage
+     * @param {Object|string} suggestion - Suggestion object or suggestion ID
+     * @param {Object} state - Full application state
+     * @returns {Object} Updated state
+     */
+    acceptSuggestion(suggestion, state) {
+      if (!state) return null;
+
+      let sug = suggestion;
+      if (typeof suggestion === 'string') {
+        const all = this.generateSuggestions(state.transactions || [], state);
+        sug = all.find(s => s.id === suggestion);
+      }
+      if (!sug) return state;
+
+      // 1. Perform recurring modification
+      if (sug.action === 'update' || sug.action === 'activate') {
+        const item = state.recurring.find(r => r.id === sug.targetItemId);
+        if (item) {
+          const prevAmt = item.amount;
+          item.amount = sug.suggestedAmount;
+          item.active = true;
+          item.aiCsvDerived = true;
+          item.aiCsvAction = 'adjusted';
+          item.aiCsvExplanation = sug.reason || `Adjusted from ${prevAmt} to ${sug.suggestedAmount} ${item.currency || 'CZK'} based on recurring CSV transaction analysis.`;
+          if (sug.notes) item.notes = sug.notes;
+        }
+      } else if (sug.action === 'add') {
+        const newItem = {
+          id: 'rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
+          name: sug.merchant || sug.title,
+          group: sug.group || 'subscription',
+          amount: sug.suggestedAmount,
+          currency: sug.currency || 'CZK',
+          paidFrom: sug.paidFrom || 'credit',
+          cadence: sug.cadence || 'monthly',
+          active: true,
+          aiCsvDerived: true,
+          aiCsvAction: 'added',
+          aiCsvExplanation: sug.reason || `Detected as a recurring merchant in imported CSV transactions (${sug.suggestedAmount} ${sug.currency || 'CZK'}/mo).`,
+          notes: 'Added from smart suggestion'
+        };
+        state.recurring.push(newItem);
+      }
+
+      // 2. Mark suggestion as dismissed so it disappears from suggestions panel
+      this.dismissSuggestion(sug.id, state);
+
+      return state;
+    },
+
+    /**
+     * Dismiss a smart suggestion
+     * @param {string} suggestionId
+     * @param {Object} state
+     * @returns {Object} Updated state
+     */
+    dismissSuggestion(suggestionId, state) {
+      if (!state) return null;
+
+      state.settings = state.settings || {};
+      state.settings.dismissedSuggestionIds = state.settings.dismissedSuggestionIds || [];
+
+      if (!state.settings.dismissedSuggestionIds.includes(suggestionId)) {
+        state.settings.dismissedSuggestionIds.push(suggestionId);
+      }
+
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+
+      return state;
+    },
+
+    /**
+     * Add a new recurring item
+     * @param {Object} item - { name, group, amount, currency, paidFrom, cadence, active, notes }
+     * @param {Object} state - Application state
+     * @returns {Object} New recurring item
+     */
+    addRecurringItem(item, state) {
+      if (!state || !Array.isArray(state.recurring)) return null;
+
+      const newItem = {
+        id: item.id || ('rec_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5)),
+        name: String(item.name || '').trim() || 'Untitled Expense',
+        group: VALID_GROUPS.includes(item.group) ? item.group : 'subscription',
+        amount: Math.abs(parseFloat(item.amount) || 0),
+        currency: item.currency || 'CZK',
+        paidFrom: item.paidFrom || 'credit',
+        cadence: VALID_CADENCES.includes(item.cadence) ? item.cadence : 'monthly',
+        active: item.active !== false,
+        notes: String(item.notes || '').trim()
+      };
+      if (item.aiCsvDerived) {
+        newItem.aiCsvDerived = true;
+        newItem.aiCsvAction = item.aiCsvAction || 'added';
+        newItem.aiCsvExplanation = item.aiCsvExplanation || 'Added automatically from CSV analysis.';
+      }
+
+      state.recurring.push(newItem);
+
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+
+      return newItem;
+    },
+
+    /**
+     * Update an existing recurring item
+     * @param {string} itemId
+     * @param {Object} itemData
+     * @param {Object} state
+     * @returns {Object|null} Updated recurring item
+     */
+    updateRecurringItem(itemId, itemData, state) {
+      if (!state || !Array.isArray(state.recurring)) return null;
+
+      const idx = state.recurring.findIndex(r => r.id === itemId);
+      if (idx === -1) return null;
+
+      const current = state.recurring[idx];
+      const updated = Object.assign({}, current, {
+        name: itemData.name !== undefined ? String(itemData.name).trim() : current.name,
+        group: itemData.group !== undefined && VALID_GROUPS.includes(itemData.group) ? itemData.group : current.group,
+        amount: itemData.amount !== undefined ? Math.abs(parseFloat(itemData.amount) || 0) : current.amount,
+        currency: itemData.currency !== undefined ? itemData.currency : (current.currency || 'CZK'),
+        paidFrom: itemData.paidFrom !== undefined ? itemData.paidFrom : current.paidFrom,
+        cadence: itemData.cadence !== undefined && VALID_CADENCES.includes(itemData.cadence) ? itemData.cadence : (current.cadence || 'monthly'),
+        active: itemData.active !== undefined ? !!itemData.active : current.active,
+        notes: itemData.notes !== undefined ? String(itemData.notes).trim() : current.notes,
+        isEdited: true
+      });
+      if (itemData.aiCsvDerived !== undefined) updated.aiCsvDerived = !!itemData.aiCsvDerived;
+      if (itemData.aiCsvAction !== undefined) updated.aiCsvAction = String(itemData.aiCsvAction);
+      if (itemData.aiCsvExplanation !== undefined) updated.aiCsvExplanation = String(itemData.aiCsvExplanation);
+
+      state.recurring[idx] = updated;
+
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+
+      return updated;
+    },
+
+    /**
+     * Delete a recurring item
+     * @param {string} itemId
+     * @param {Object} state
+     * @returns {boolean} Success
+     */
+    deleteRecurringItem(itemId, state) {
+      if (!state || !Array.isArray(state.recurring)) return false;
+
+      const initialLen = state.recurring.length;
+      state.recurring = state.recurring.filter(r => r.id !== itemId);
+
+      if (state.recurring.length !== initialLen) {
+        if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+          global.PFD.Storage.saveState(state);
+        }
+        return true;
+      }
+      return false;
+    },
+
+    /**
+     * Get list of family member contributions
+     * @param {Object} state
+     * @returns {Array<{ id: string, name: string, amount: number, active: boolean }>}
+     */
+    getFamilyContributions(state) {
+      if (!state || typeof state !== 'object') return [];
+      if (!Array.isArray(state.familyContributions)) {
+        state.familyContributions = [];
+      }
+      return state.familyContributions;
+    },
+
+    /**
+     * Add a new family member contribution (stored in CZK)
+     * @param {{ name: string, amount: number, active?: boolean }} data
+     * @param {Object} state
+     * @returns {Object|null}
+     */
+    addFamilyContribution(data, state) {
+      if (!state || typeof state !== 'object') return null;
+      if (!Array.isArray(state.familyContributions)) {
+        state.familyContributions = [];
+      }
+      const name = String(data?.name || '').trim();
+      if (!name) return null;
+      const amount = Math.max(0, Math.round((parseFloat(data?.amount) || 0) * 100) / 100);
+      const item = {
+        id: data?.id || `fam_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name,
+        amount,
+        active: data?.active !== false
+      };
+      state.familyContributions.push(item);
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+      return item;
+    },
+
+    /**
+     * Update an existing family member contribution
+     * @param {string} id
+     * @param {{ name?: string, amount?: number, active?: boolean }} updates
+     * @param {Object} state
+     * @returns {Object|null}
+     */
+    updateFamilyContribution(id, updates, state) {
+      if (!state || !Array.isArray(state.familyContributions)) return null;
+      const item = state.familyContributions.find(c => c && c.id === id);
+      if (!item) return null;
+      if (updates.name !== undefined) {
+        const cleanName = String(updates.name).trim();
+        if (cleanName) item.name = cleanName;
+      }
+      if (updates.amount !== undefined) {
+        const parsed = parseFloat(updates.amount);
+        if (!isNaN(parsed) && parsed >= 0) {
+          item.amount = Math.round(parsed * 100) / 100;
+        }
+      }
+      if (updates.active !== undefined) {
+        item.active = !!updates.active;
+      }
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+      return item;
+    },
+
+    /**
+     * Delete a family member contribution
+     * @param {string} id
+     * @param {Object} state
+     * @returns {boolean}
+     */
+    deleteFamilyContribution(id, state) {
+      if (!state || !Array.isArray(state.familyContributions)) return false;
+      const before = state.familyContributions.length;
+      state.familyContributions = state.familyContributions.filter(c => c && c.id !== id);
+      if (state.familyContributions.length !== before) {
+        if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+          global.PFD.Storage.saveState(state);
+        }
+        return true;
+      }
+      return false;
+    },
+
+    /**
+     * Return AI Advisor CSV-analysis provenance & computation explanation for a recurring item.
+     * @param {Object} item
+     * @param {Array} [transactions]
+     * @returns {{ isAuto: boolean, title: string, detail: string } | null}
+     */
+    getCsvAnalysisMeta(item, transactions = []) {
+      if (!item || typeof item !== 'object') return null;
+      const txList = Array.isArray(transactions) ? transactions : [];
+      const notesLower = String(item.notes || '').toLowerCase();
+
+      if (item.aiCsvDerived) {
+        const title = item.aiCsvAction === 'added'
+          ? 'AI Advisor · Added from CSV Analysis'
+          : 'AI Advisor · Adjusted from CSV Analysis';
+        return {
+          isAuto: true,
+          title,
+          detail: item.aiCsvExplanation || 'Automatically detected and calculated from imported bank & credit card CSV transactions.'
+        };
+      }
+
+      if (item.id === 'var_groceries') {
+        let count = 0;
+        const months = new Set();
+        for (const t of txList) {
+          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          if (String(t.category || '').toLowerCase() === 'groceries') {
+            count++;
+            if (typeof t.date === 'string' && t.date.length >= 7) months.add(t.date.slice(0, 7));
+          }
+        }
+        return {
+          isAuto: true,
+          title: 'AI Advisor · CSV Variable Average',
+          detail: `Computed as total non-internal Groceries debits divided by active months (${count} CSV debits across ${months.size || 1} month${months.size === 1 ? '' : 's'}).`
+        };
+      }
+
+      if (item.id === 'var_housing') {
+        let count = 0;
+        const months = new Set();
+        for (const t of txList) {
+          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          if (String(t.category || '').toLowerCase() === 'housing') {
+            const txt = `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase();
+            if (!txt.includes('rent') && !txt.includes('nájem') && !txt.includes('najem')) {
+              count++;
+              if (typeof t.date === 'string' && t.date.length >= 7) months.add(t.date.slice(0, 7));
+            }
+          }
+        }
+        return {
+          isAuto: true,
+          title: 'AI Advisor · CSV Variable Average',
+          detail: `Computed as total non-internal Housing debits excluding Rent standing orders, divided by active months (${count} CSV debits across ${months.size || 1} month${months.size === 1 ? '' : 's'}).`
+        };
+      }
+
+      if (item.id === 'var_transportation') {
+        let count = 0;
+        const months = new Set();
+        for (const t of txList) {
+          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          const cat = String(t.category || '').toLowerCase();
+          if (cat === 'transport & mobility' || cat === 'transportation') {
+            count++;
+            if (typeof t.date === 'string' && t.date.length >= 7) months.add(t.date.slice(0, 7));
+          }
+        }
+        return {
+          isAuto: true,
+          title: 'AI Advisor · CSV Variable Average',
+          detail: `Computed as total non-internal Transport & Mobility debits divided by active months (${count} CSV debits across ${months.size || 1} month${months.size === 1 ? '' : 's'}).`
+        };
+      }
+
+      if (notesLower.includes('smart suggestion') || notesLower.includes('from csv')) {
+        return {
+          isAuto: true,
+          title: 'AI Advisor · Derived from CSV Analysis',
+          detail: item.notes || 'Calculated automatically from imported CSV transaction history.'
+        };
+      }
+
+      return null;
+    },
+
+    /**
+     * Toggle active status of a recurring item
+     * @param {string} itemId
+     * @param {Object} state
+     * @returns {boolean|null} New active status
+     */
+    toggleRecurringActive(itemId, state) {
+      if (!state || !Array.isArray(state.recurring)) return null;
+
+      const item = state.recurring.find(r => r.id === itemId);
+      if (!item) return null;
+
+      item.active = !item.active;
+
+      if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+        global.PFD.Storage.saveState(state);
+      }
+
+      return item.active;
+    }
+  };
+
+  // Register on window and global namespace
+  if (typeof window !== 'undefined') {
+    window.PFD = window.PFD || {};
+    window.PFD.Recurring = Recurring;
+  }
+  if (typeof globalThis !== 'undefined') {
+    globalThis.PFD = globalThis.PFD || {};
+    globalThis.PFD.Recurring = Recurring;
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = Recurring;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

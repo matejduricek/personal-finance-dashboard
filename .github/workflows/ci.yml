@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check JavaScript syntax
+        run: |
+          for f in js/*.js; do
+            node --check "$f"
+          done
+
+      - name: Validate mock-data.json
+        run: node -e "JSON.parse(require('fs').readFileSync('mock-data.json', 'utf8'))"
+
+      - name: Privacy guard check
+        run: |
+          if grep -rnE --exclude-dir=.git --exclude-dir=.github --exclude-dir=node_modules '(/home/|/Users/|\b[0-9]{6,}/[0-9]{4}\b)' .; then
+            echo "ERROR: Potential local filesystem path or bank account number detected!"
+            exit 1
+          fi

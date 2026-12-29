@@ -1,0 +1,1042 @@
+{
+  "version": 3,
+  "lastUpdated": "2026-12-01T10:00:00.000Z",
+  "exchangeRates": {
+    "EUR": 25,
+    "USD": 23,
+    "GBP": 29.5,
+    "GBp": 0.295,
+    "CZK": 1,
+    "CZK_EUR": 25,
+    "CZK_USD": 23,
+    "CZK_GBP": 29.5,
+    "lastUpdated": "2026-12-01",
+    "source": "Sample Baseline"
+  },
+  "settings": {
+    "currency": "EUR",
+    "mainCurrency": "EUR",
+    "secondaryCurrency": "USD",
+    "taxResidence": "DE",
+    "theme": "dark",
+    "onboardingCompleted": true,
+    "rates": {
+      "EUR": 25,
+      "USD": 23,
+      "GBP": 29.5,
+      "GBp": 0.295,
+      "CZK": 1,
+      "CZK_EUR": 25,
+      "CZK_USD": 23,
+      "CZK_GBP": 29.5,
+      "lastUpdated": "2026-12-01",
+      "source": "Sample Baseline"
+    },
+    "projections": {
+      "annualReturnRate": 0.07,
+      "monthlyContributionOverride": null,
+      "horizonYears": 30,
+      "accountView": "total"
+    },
+    "dismissedSuggestionIds": []
+  },
+  "budgetBaseline": {
+    "takeHomePay": 105000,
+    "emergencyBufferMin": 225000,
+    "emergencyBufferMax": 450000
+  },
+  "incomeSources": [
+    {
+      "id": "inc_salary",
+      "name": "Primary Salary",
+      "amount": 4200,
+      "currency": "EUR",
+      "active": true
+    }
+  ],
+  "recurring": [
+    {
+      "id": "rec_rent",
+      "name": "Apartment Rent",
+      "group": "fixed",
+      "amount": 1450,
+      "currency": "EUR",
+      "paidFrom": "main",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_utilities",
+      "name": "Electricity & Internet",
+      "group": "fixed",
+      "amount": 135,
+      "currency": "EUR",
+      "paidFrom": "main",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_etf",
+      "name": "Monthly Global ETF",
+      "group": "investment",
+      "amount": 750,
+      "currency": "EUR",
+      "paidFrom": "main",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_groceries",
+      "name": "Groceries",
+      "group": "variable",
+      "amount": 550,
+      "currency": "EUR",
+      "paidFrom": "credit",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_transport",
+      "name": "Public Transit",
+      "group": "variable",
+      "amount": 75,
+      "currency": "EUR",
+      "paidFrom": "credit",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_music",
+      "name": "StreamMusic",
+      "group": "subscription",
+      "amount": 12.99,
+      "currency": "EUR",
+      "paidFrom": "credit",
+      "active": true,
+      "cadence": "monthly"
+    },
+    {
+      "id": "rec_video",
+      "name": "CinemaPlus",
+      "group": "subscription",
+      "amount": 15.99,
+      "currency": "EUR",
+      "paidFrom": "credit",
+      "active": true,
+      "cadence": "monthly"
+    }
+  ],
+  "assets": {
+    "liquid": [
+      {
+        "id": "asset_checking",
+        "name": "Main Checking",
+        "category": "liquid",
+        "value": 4200,
+        "currency": "EUR",
+        "institution": "Example Bank"
+      },
+      {
+        "id": "asset_savings",
+        "name": "Emergency Savings",
+        "category": "liquid",
+        "value": 15000,
+        "currency": "EUR",
+        "institution": "Example Bank"
+      }
+    ],
+    "nonLiquid": [
+      {
+        "id": "asset_pension",
+        "name": "Retirement Pension Account",
+        "category": "nonLiquid",
+        "value": 18500,
+        "currency": "EUR",
+        "institution": "Retirement Trust"
+      }
+    ],
+    "deposits": [
+      {
+        "id": "asset_deposit",
+        "name": "Apartment Security Deposit",
+        "category": "deposits",
+        "value": 2900,
+        "currency": "EUR",
+        "institution": "Landlord Escrow"
+      }
+    ],
+    "realEstate": [],
+    "ibkr": {
+      "main": [
+        {
+          "id": "h_vwce",
+          "symbol": "VWCE",
+          "name": "Vanguard FTSE All-World UCITS ETF",
+          "shares": 210,
+          "lastPrice": 132.5,
+          "priceCurrency": "EUR",
+          "currency": "EUR",
+          "avgPrice": 112,
+          "costBasis": 23520,
+          "portfolioType": "Brokerage",
+          "accountLabel": "Main Portfolio"
+        },
+        {
+          "id": "h_iwda",
+          "symbol": "IWDA",
+          "name": "iShares Core MSCI World UCITS ETF",
+          "shares": 90,
+          "lastPrice": 98.4,
+          "priceCurrency": "EUR",
+          "currency": "EUR",
+          "avgPrice": 86,
+          "costBasis": 7740,
+          "portfolioType": "Brokerage",
+          "accountLabel": "Main Portfolio"
+        }
+      ]
+    },
+    "portfolioMeta": {
+      "main": {
+        "key": "main",
+        "label": "Main Portfolio",
+        "portfolioType": "Brokerage"
+      }
+    }
+  },
+  "ibkrHoldings": {
+    "main": [
+      {
+        "id": "h_vwce",
+        "symbol": "VWCE",
+        "name": "Vanguard FTSE All-World UCITS ETF",
+        "shares": 210,
+        "lastPrice": 132.5,
+        "priceCurrency": "EUR",
+        "currency": "EUR",
+        "avgPrice": 112,
+        "costBasis": 23520,
+        "portfolioType": "Brokerage",
+        "accountLabel": "Main Portfolio"
+      },
+      {
+        "id": "h_iwda",
+        "symbol": "IWDA",
+        "name": "iShares Core MSCI World UCITS ETF",
+        "shares": 90,
+        "lastPrice": 98.4,
+        "priceCurrency": "EUR",
+        "currency": "EUR",
+        "avgPrice": 86,
+        "costBasis": 7740,
+        "portfolioType": "Brokerage",
+        "accountLabel": "Main Portfolio"
+      }
+    ]
+  },
+  "transactions": [
+    {
+      "id": "tx_1",
+      "date": "2026-06-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_2",
+      "date": "2026-06-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_3",
+      "date": "2026-06-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_4",
+      "date": "2026-06-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_5",
+      "date": "2026-06-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_6",
+      "date": "2026-06-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_7",
+      "date": "2026-06-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_8",
+      "date": "2026-06-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_9",
+      "date": "2026-06-21",
+      "amount": -165,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_10",
+      "date": "2026-06-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_11",
+      "date": "2026-06-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_12",
+      "date": "2026-06-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_13",
+      "date": "2026-07-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_14",
+      "date": "2026-07-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_15",
+      "date": "2026-07-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_16",
+      "date": "2026-07-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_17",
+      "date": "2026-07-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_18",
+      "date": "2026-07-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_19",
+      "date": "2026-07-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_20",
+      "date": "2026-07-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_21",
+      "date": "2026-07-21",
+      "amount": -165,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_22",
+      "date": "2026-07-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_23",
+      "date": "2026-07-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_24",
+      "date": "2026-07-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_25",
+      "date": "2026-08-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_26",
+      "date": "2026-08-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_27",
+      "date": "2026-08-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_28",
+      "date": "2026-08-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_29",
+      "date": "2026-08-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_30",
+      "date": "2026-08-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_31",
+      "date": "2026-08-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_32",
+      "date": "2026-08-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_33",
+      "date": "2026-08-21",
+      "amount": -165,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_34",
+      "date": "2026-08-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_35",
+      "date": "2026-08-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_36",
+      "date": "2026-08-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_37",
+      "date": "2026-09-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_38",
+      "date": "2026-09-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_39",
+      "date": "2026-09-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_40",
+      "date": "2026-09-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_41",
+      "date": "2026-09-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_42",
+      "date": "2026-09-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_43",
+      "date": "2026-09-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_44",
+      "date": "2026-09-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_45",
+      "date": "2026-09-21",
+      "amount": -165,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_46",
+      "date": "2026-09-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_47",
+      "date": "2026-09-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_48",
+      "date": "2026-09-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_49",
+      "date": "2026-10-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_50",
+      "date": "2026-10-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_51",
+      "date": "2026-10-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_52",
+      "date": "2026-10-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_53",
+      "date": "2026-10-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_54",
+      "date": "2026-10-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_55",
+      "date": "2026-10-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_56",
+      "date": "2026-10-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_57",
+      "date": "2026-10-21",
+      "amount": -165,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_58",
+      "date": "2026-10-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_59",
+      "date": "2026-10-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_60",
+      "date": "2026-10-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_61",
+      "date": "2026-11-01",
+      "amount": 4200,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Northstar Systems",
+      "description": "Monthly Salary Payroll",
+      "category": "Salary",
+      "isInternal": false
+    },
+    {
+      "id": "tx_62",
+      "date": "2026-11-02",
+      "amount": -1450,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Greenview Housing",
+      "description": "Monthly Apartment Rent",
+      "category": "Housing",
+      "isInternal": false
+    },
+    {
+      "id": "tx_63",
+      "date": "2026-11-04",
+      "amount": -135,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "City Power & Fiber",
+      "description": "Electricity & Internet",
+      "category": "Utilities",
+      "isInternal": false
+    },
+    {
+      "id": "tx_64",
+      "date": "2026-11-06",
+      "amount": -290,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "FreshMart",
+      "description": "Weekly Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_65",
+      "date": "2026-11-16",
+      "amount": -260,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Corner Grocer",
+      "description": "Groceries",
+      "category": "Groceries",
+      "isInternal": false
+    },
+    {
+      "id": "tx_66",
+      "date": "2026-11-10",
+      "amount": -750,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Index Brokerage",
+      "description": "Monthly ETF Purchase VWCE",
+      "category": "Investments",
+      "isInternal": false,
+      "ticker": "VWCE"
+    },
+    {
+      "id": "tx_67",
+      "date": "2026-11-12",
+      "amount": -12.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "StreamMusic",
+      "description": "Music Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_68",
+      "date": "2026-11-18",
+      "amount": -15.99,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "CinemaPlus",
+      "description": "Video Streaming Plan",
+      "category": "Subscriptions",
+      "isInternal": false
+    },
+    {
+      "id": "tx_69",
+      "date": "2026-11-21",
+      "amount": -440,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Bistro Central",
+      "description": "Restaurants & Cafes",
+      "category": "Dining",
+      "isInternal": false
+    },
+    {
+      "id": "tx_70",
+      "date": "2026-11-24",
+      "amount": -75,
+      "currency": "EUR",
+      "account": "credit",
+      "merchant": "Metro Transit",
+      "description": "Monthly Transit Pass",
+      "category": "Transportation",
+      "isInternal": false
+    },
+    {
+      "id": "tx_71",
+      "date": "2026-11-25",
+      "amount": -300,
+      "currency": "EUR",
+      "account": "main",
+      "merchant": "Own Savings",
+      "description": "Internal transfer to savings",
+      "category": "Internal Transfer",
+      "isInternal": true
+    },
+    {
+      "id": "tx_72",
+      "date": "2026-11-25",
+      "amount": 300,
+      "currency": "EUR",
+      "account": "savings",
+      "merchant": "Own Checking",
+      "description": "Internal transfer from checking",
+      "category": "Internal Transfer",
+      "isInternal": true
+    }
+  ],
+  "advisorFeedback": {
+    "rejectedIds": [],
+    "completedIds": [],
+    "entries": []
+  }
+}

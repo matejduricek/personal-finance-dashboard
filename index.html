@@ -1,0 +1,2391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Personal Finance Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+  <!-- Top Navigation Header -->
+  <header class="app-header">
+    <div class="header-brand">
+      <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+        <line x1="2" y1="10" x2="22" y2="10"></line>
+        <circle cx="16" cy="15" r="1.5" fill="currentColor"></circle>
+      </svg>
+      <h1 class="brand-title">Personal Finance Dashboard</h1>
+    </div>
+
+    <div class="header-actions">
+      <!-- Interactive Theme Switcher (Dark <-> Light UI) -->
+      <div class="theme-switcher-container" title="Toggle UI theme (Dark / Light)">
+        <button type="button" id="btn-theme-toggle" class="btn-theme-toggle" role="switch" aria-checked="false" data-action="toggle-theme" aria-label="Toggle Light and Dark UI theme">
+          <span id="theme-dark" class="theme-pill active">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>
+            Dark
+          </span>
+          <span class="curr-divider">/</span>
+          <span id="theme-light" class="theme-pill">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+            Light
+          </span>
+        </button>
+      </div>
+
+      <!-- Interactive Global Currency Switcher (Main <-> Secondary) + Currency Selection Wizard -->
+      <div class="currency-switcher-container" title="Toggle between Main and Secondary currency or open Currency Wizard">
+        <button type="button" id="btn-currency-toggle" class="btn-currency-toggle" data-action="toggle-currency" aria-label="Toggle between Main and Secondary currency">
+          <span id="currency-czk" class="curr-pill active">—</span>
+          <span class="curr-divider">/</span>
+          <span id="currency-eur" class="curr-pill">—</span>
+        </button>
+        <button type="button" id="btn-currency-wizard" class="btn-currency-wizard" title="Choose Main &amp; Secondary Currencies" aria-label="Open Main and Secondary currency selection wizard">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="2" y1="12" x2="22" y2="12"></line>
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+          </svg>
+          <span class="currency-wizard-btn-label">Currencies</span>
+        </button>
+      </div>
+
+      <!-- Tax Residence Searchable Country Selector -->
+      <div class="tax-residence-container" title="Search and select your Tax Residence country">
+        <label for="tax-residence-search" class="tax-residence-label">Tax Residence:</label>
+        <div class="country-combobox" id="tax-residence-combobox">
+          <input type="text" id="tax-residence-search" class="form-input country-combobox-input" placeholder="Search country..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="tax-residence-menu" aria-label="Tax Residence country">
+          <input type="hidden" id="tax-residence-select" value="GLOBAL">
+          <div id="tax-residence-menu" class="country-combobox-menu hidden" role="listbox"></div>
+        </div>
+      </div>
+
+      <!-- Selected Currency Pair Exchange Rate (read-only) -->
+      <div class="fx-rates-indicator-container" id="fx-rates-indicator" style="display:inline-flex;align-items:center;gap:6px;padding:0.3rem 0.6rem;font-size:0.8rem;font-weight:600;color:var(--text-secondary);cursor:default;user-select:none;" aria-label="Selected currency pair exchange rate">
+        <span id="fx-status-dot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#10b981;flex-shrink:0;"></span>
+        <span id="fx-rates-summary">—</span>
+      </div>
+
+      <!-- First-Run Setup Wizard Trigger -->
+      <button type="button" id="btn-open-first-run-wizard" class="btn btn-sm btn-ghost" title="Run initial dashboard setup wizard">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+        Setup Wizard
+      </button>
+
+      <!-- State Backup & Maintenance -->
+      <button type="button" id="btn-export-json" class="btn btn-sm btn-ghost" title="Export state as JSON backup file">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        Export JSON
+      </button>
+
+      <button type="button" id="btn-import-json" class="btn btn-sm btn-ghost" title="Import JSON backup file">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+        Import JSON
+      </button>
+      <input type="file" id="import-file-input" accept=".json,application/json" class="hidden">
+
+      <button type="button" id="btn-reset-defaults" class="btn btn-sm btn-ghost text-danger" title="Reset dashboard to clean empty state">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>
+        Reset Defaults
+      </button>
+    </div>
+  </header>
+
+  <!-- Primary Navigation Tabs -->
+  <div class="app-tabs-container">
+    <nav class="app-tabs" role="tablist">
+      <button type="button" role="tab" id="btn-tab-main" class="tab-btn active" data-tab="main" aria-selected="true" aria-controls="view-main">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="7" height="7"></rect>
+          <rect x="14" y="3" width="7" height="7"></rect>
+          <rect x="14" y="14" width="7" height="7"></rect>
+          <rect x="3" y="14" width="7" height="7"></rect>
+        </svg>
+        Main Dashboard
+      </button>
+
+      <button type="button" role="tab" id="btn-tab-advisor" class="tab-btn" data-tab="advisor" aria-selected="false" aria-controls="view-advisor">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3v18"></path>
+          <path d="M5 7h14"></path>
+          <path d="M3 14l2-7 2 7a2.5 2.5 0 0 1-4 0z"></path>
+          <path d="M17 14l2-7 2 7a2.5 2.5 0 0 1-4 0z"></path>
+        </svg>
+        AI Financial and Investment Advisor
+        <span id="nav-advisor-badge" class="tab-badge">Rebalance</span>
+      </button>
+
+      <button type="button" role="tab" id="btn-tab-transactions" class="tab-btn" data-tab="transactions" aria-selected="false" aria-controls="view-transactions">
+        <svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        Data Import
+        <span id="nav-tx-count" class="tab-badge">0</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Main Application Content Area -->
+  <main class="app-main">
+
+    <!-- ========================================================
+         VIEW 1: MAIN DASHBOARD (ACTIVE BY DEFAULT)
+         ======================================================== -->
+    <section id="view-main" class="view-container" data-view="main">
+      <div class="dashboard-grid">
+
+        <!-- Card 1: Net Worth Overview -->
+        <article class="dash-card dash-card-full" id="card-net-worth">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+              </svg>
+              <h2 class="card-title">Net Worth Overview</h2>
+            </div>
+          </div>
+
+          <!-- Top Headline: Total Net Worth & Donut Allocation Chart -->
+          <div class="net-worth-hero-grid">
+            <div class="net-worth-display">
+              <span class="net-worth-eyebrow">Consolidated Total Net Worth</span>
+              <span id="net-worth-total" data-metric="net-worth" class="net-worth-amount tabular-nums">—</span>
+              <span class="net-worth-sub" id="net-worth-sub-details">Consolidated wealth across all asset positions</span>
+            </div>
+            <div class="net-worth-chart-container" id="chart-networth-donut">
+              <!-- Interactive SVG Donut Chart rendered by js/charts.js -->
+            </div>
+          </div>
+
+          <!-- 4 Stat Breakdown Boxes -->
+          <div class="dash-stats-grid">
+            <div class="stat-box">
+              <span class="stat-label">Liquid Assets</span>
+              <span id="stat-liquid-val" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="stat-liquid-sub">Cash, Savings &amp; Liquid Accounts</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Non-Liquid Assets</span>
+              <span id="stat-nonliquid-val" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="stat-nonliquid-sub">Locked &amp; Long-Term Assets</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Investment Portfolios</span>
+              <span id="stat-ibkr-val" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="stat-ibkr-sub">Brokerage Holdings</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Rental Deposits</span>
+              <span id="stat-deposits-val" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="stat-deposits-sub">Security Deposits</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 2: Spending Habits & Health Rating (Placed right under Net Worth Overview) -->
+        <article class="dash-card" id="card-spending-habits" style="grid-column: 1 / -1;">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+                <polyline points="22 4 12 14.01 9 11.01"></polyline>
+              </svg>
+              <div>
+                <h2 class="card-title">Spending Habits &amp; Financial Health Rating</h2>
+                <p class="text-muted" style="font-size: 0.8rem; margin-top: 0.15rem;">Live evaluation of savings rate, emergency buffer, discretionary credit card spend &amp; actionable optimizations</p>
+              </div>
+            </div>
+            <div class="header-ctrl-group">
+              <span class="card-badge" id="habits-status-badge" style="background-color: var(--success-bg); color: var(--success); border-color: rgba(52, 211, 153, 0.3);">
+                Strong Financial Health
+              </span>
+            </div>
+          </div>
+
+          <!-- Top Score Banner & 4 Pillar Sub-Scores -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1.25rem; align-items: stretch; margin-top: 0.5rem;">
+            <!-- Overall Score Box -->
+            <div class="stat-box" style="display: flex; flex-direction: column; justify-content: center; padding: 1.25rem; border: 1px solid var(--border-color); border-radius: 0.75rem; background: var(--bg-surface-elevated);">
+              <span class="stat-label" style="text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.75rem;">Composite Health Rating</span>
+              <div style="display: flex; align-items: baseline; gap: 0.75rem; margin: 0.5rem 0;">
+                <span id="habits-grade-val" style="font-size: 2.4rem; font-weight: 800; color: var(--success);" class="tabular-nums">—</span>
+                <span id="habits-score-val" style="font-size: 1.35rem; font-weight: 700; color: var(--text-primary);" class="tabular-nums">(— / 100)</span>
+              </div>
+              <div id="habits-score-subtitle" class="text-muted" style="font-size: 0.83rem; line-height: 1.4;">
+                Evaluated across imported transactions, emergency buffer reserves &amp; monthly investment rate.
+              </div>
+            </div>
+
+            <!-- 4 Pillar Sub-Scores Grid -->
+            <div id="habits-pillars-grid" class="dash-stats-grid" style="grid-column: span 2; margin-top: 0;">
+              <div class="stat-box">
+                <span class="stat-label">1. Investment Rate</span>
+                <span id="habit-pillar-inv-val" class="stat-val tabular-nums text-success">— / 30 pts</span>
+                <span id="habit-pillar-inv-sub" class="stat-sub">Investment share of take-home (target ≥20%)</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">2. Emergency Buffer</span>
+                <span id="habit-pillar-buf-val" class="stat-val tabular-nums text-success">— / 25 pts</span>
+                <span id="habit-pillar-buf-sub" class="stat-sub">Emergency buffer reserve coverage</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">3. Discretionary Budget Discipline</span>
+                <span id="habit-pillar-disc-val" class="stat-val tabular-nums">— / 25 pts</span>
+                <span id="habit-pillar-disc-sub" class="stat-sub">Discretionary card spend vs budget</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">4. Leak &amp; Delivery Efficiency</span>
+                <span id="habit-pillar-leak-val" class="stat-val tabular-nums">— / 20 pts</span>
+                <span id="habit-pillar-leak-sub" class="stat-sub">Subscription &amp; delivery efficiency analysis</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Two-Column Detail Layout: Discretionary Category Breakdown & Actionable Improvement Suggestions -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 1.5rem; margin-top: 1.5rem;">
+            <!-- Left: Discretionary Spending Breakdown -->
+            <div style="background: var(--bg-surface-elevated); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 1.15rem;">
+              <h3 style="font-size: 0.95rem; font-weight: 700; margin: 0 0 0.85rem 0; color: var(--text-primary);">
+                Top Discretionary Spending Categories (Monthly Avg)
+              </h3>
+              <div id="habits-category-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <!-- Populated dynamically by app.js -->
+              </div>
+            </div>
+
+            <!-- Right: Quantified Improvement Suggestions -->
+            <div style="background: var(--bg-surface-elevated); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 1.15rem;">
+              <h3 style="font-size: 0.95rem; font-weight: 700; margin: 0 0 0.85rem 0; color: var(--text-primary);">
+                Actionable Improvement Recommendations
+              </h3>
+              <div id="habits-recommendations-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
+                <!-- Populated dynamically by app.js -->
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 3: Asset Ledger & Investment Portfolios -->
+        <article class="dash-card dash-card-full" id="card-asset-ledger">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="7" width="20" height="14" rx="2" ry="2"></rect>
+                <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"></path>
+              </svg>
+              <h2 class="card-title">Asset Ledger &amp; Investment Portfolios</h2>
+            </div>
+          </div>
+
+          <!-- Asset Ledger Tabs & Tables -->
+          <div class="asset-manager-section">
+            <div class="asset-section-header">
+              <div class="asset-tabs" role="tablist">
+                <button type="button" class="asset-tab-btn active" data-asset-tab="all" id="tab-asset-all">
+                  All Assets <span id="badge-asset-all-count" class="tab-badge">0</span>
+                </button>
+                <button type="button" class="asset-tab-btn" data-asset-tab="liquid" id="tab-asset-liquid">
+                  Liquid Assets <span id="badge-asset-liquid-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="asset-tab-btn" data-asset-tab="ibkr" id="tab-asset-ibkr">
+                  Investment Portfolios <span id="badge-asset-ibkr-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="asset-tab-btn" data-asset-tab="nonLiquid" id="tab-asset-nonliquid">
+                  Non-Liquid <span id="badge-asset-nonliquid-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="asset-tab-btn" data-asset-tab="deposits" id="tab-asset-deposits">
+                  Deposits <span id="badge-asset-deposits-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="asset-tab-btn" data-asset-tab="realEstate" id="tab-asset-realestate">
+                  Real Estate <span id="badge-asset-realestate-sum" class="tab-badge">—</span>
+                </button>
+              </div>
+              <button type="button" id="btn-add-asset" class="btn btn-sm btn-primary asset-add-btn" title="Add asset or investment portfolio holding">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                Add Asset
+              </button>
+            </div>
+
+            <!-- General Asset Table -->
+            <div class="table-responsive" id="asset-table-wrapper">
+              <table class="data-table asset-table" id="asset-table">
+                <thead>
+                  <tr>
+                    <th class="th-sortable" data-asset-sort="name" data-sort-type="alpha">Asset Name &amp; Note <span class="sort-icon" id="asset-sort-icon-name"></span></th>
+                    <th class="th-sortable" data-asset-sort="category" data-sort-type="alpha">Category <span class="sort-icon" id="asset-sort-icon-category"></span></th>
+                    <th class="th-sortable" data-asset-sort="institution" data-sort-type="alpha">Institution / Platform <span class="sort-icon" id="asset-sort-icon-institution"></span></th>
+                    <th class="th-sortable th-amount" data-asset-sort="originalValue" data-sort-type="value">Original Value <span class="sort-icon" id="asset-sort-icon-originalValue"></span></th>
+                    <th class="th-sortable th-amount" data-asset-sort="valueInTargetCurrency" data-sort-type="value">Market Value (<span class="active-curr-label">EUR</span>) <span class="sort-icon" id="asset-sort-icon-valueInTargetCurrency"></span></th>
+                    <th class="th-sortable" data-asset-sort="pct" data-sort-type="value" style="width: 115px; text-align: right;">% of Net Worth <span class="sort-icon" id="asset-sort-icon-pct"></span></th>
+                    <th class="th-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="asset-tbody">
+                  <!-- Rendered dynamically by js/app.js / js/assets.js -->
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Detailed Investment Portfolio Table (Brokerage, RSU Vested/Unvested & Custom Portfolios) -->
+            <div class="ibkr-table-wrapper" id="ibkr-table-wrapper" style="margin-top: 1.5rem;">
+              <div class="sub-table-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem;">
+                <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                  <h4 style="margin: 0; font-size: 0.95rem; font-weight: 700;">Investment Portfolios Detailed Holdings</h4>
+                  <div class="btn-group-sm" role="group" id="ibkr-account-filters">
+                    <button type="button" class="btn btn-xs btn-ghost active" id="filter-ibkr-all" data-ibkr-acc="all">All (0)</button>
+                  </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                  <span id="portfolio-daily-update-badge" class="badge-mini text-muted" style="font-size: 0.75rem;">Daily sync: —</span>
+                  <button type="button" id="btn-refresh-portfolio-daily" class="btn btn-xs btn-secondary" title="Update all investment portfolio holdings with latest daily prices and FX rates">
+                    ↻ Daily Update
+                  </button>
+                </div>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table ibkr-table" id="ibkr-table">
+                  <thead>
+                    <tr>
+                      <th class="th-sortable" data-ibkr-sort="symbol" data-sort-type="alpha">Symbol <span class="sort-icon" id="ibkr-sort-icon-symbol"></span></th>
+                      <th class="th-sortable" data-ibkr-sort="name" data-sort-type="alpha">Security Name <span class="sort-icon" id="ibkr-sort-icon-name"></span></th>
+                      <th class="th-sortable" data-ibkr-sort="account" data-sort-type="alpha">Subcategory / Account <span class="sort-icon" id="ibkr-sort-icon-account"></span></th>
+                      <th class="th-sortable" data-ibkr-sort="shares" data-sort-type="value" style="text-align: right;">Position <span class="sort-icon" id="ibkr-sort-icon-shares"></span></th>
+                      <th class="th-sortable" data-ibkr-sort="lastPrice" data-sort-type="value" style="text-align: right;">Last Price <span class="sort-icon" id="ibkr-sort-icon-lastPrice"></span></th>
+                      <th class="th-sortable th-amount" data-ibkr-sort="costBasis" data-sort-type="value">Cost Basis <span class="sort-icon" id="ibkr-sort-icon-costBasis"></span></th>
+                      <th class="th-sortable th-amount" data-ibkr-sort="marketValue" data-sort-type="value">Market Value <span class="sort-icon" id="ibkr-sort-icon-marketValue"></span></th>
+                      <th class="th-sortable" data-ibkr-sort="unrealizedPnL" data-sort-type="value" style="text-align: right;">Unrealized P&amp;L <span class="sort-icon" id="ibkr-sort-icon-unrealizedPnL"></span></th>
+                      <th class="th-actions">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ibkr-tbody">
+                    <!-- Rendered dynamically by js/app.js / js/assets.js -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 2: Recurring Monthly Budget & Smart Suggestions -->
+        <article class="dash-card dash-card-full" id="card-recurring-budget">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polyline points="12 6 12 12 16 14"></polyline>
+              </svg>
+              <h2 class="card-title">Monthly Cashflow, Recurring Budget &amp; Smart Suggestions</h2>
+            </div>
+            <div class="header-ctrl-group">
+              <!-- Add Family Member Contribution Button -->
+              <button type="button" id="btn-add-family-contrib" class="btn btn-sm btn-secondary" title="Add a family member's net monthly contribution">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="8.5" cy="7" r="4"></circle>
+                  <line x1="20" y1="8" x2="20" y2="14"></line>
+                  <line x1="23" y1="11" x2="17" y2="11"></line>
+                </svg>
+                Add Family Member Contribution
+              </button>
+              <!-- Add Recurring Item Button -->
+              <button type="button" id="btn-add-recurring" class="btn btn-sm btn-primary" title="Add custom recurring expense or investment">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="12" y1="5" x2="12" y2="19"></line>
+                  <line x1="5" y1="12" x2="19" y2="12"></line>
+                </svg>
+                Add Recurring Item
+              </button>
+            </div>
+          </div>
+
+          <!-- Budget Breakdown Grid (Dynamic Family Member Contribution tiles inserted right after Salary) -->
+          <div class="dash-stats-grid" id="budget-stats-grid">
+            <div class="stat-box ai-csv-tile" id="tile-salary">
+              <div class="advisor-tile-label-row">
+                <span class="stat-label" id="stat-takehome-label">Salary</span>
+                <span class="ai-csv-badge-trigger" tabindex="0" aria-label="Calculated by AI Advisor from CSV imports">
+                  <span class="ai-csv-badge-text" aria-hidden="true">AI</span>
+                  <div class="ai-csv-tooltip" id="tooltip-salary-csv" role="tooltip">
+                    <div class="ai-csv-tooltip-title">AI Advisor &middot; Computed from CSV</div>
+                    <div class="ai-csv-tooltip-body">Rolling 6-month average of non-internal incoming transactions categorized as Salary.</div>
+                  </div>
+                </span>
+              </div>
+              <span id="stat-takehome-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-takehome-sub" class="stat-sub">Avg Monthly Salary (6 mos rolling)</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Fixed Expenses</span>
+              <span id="stat-fixed-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-fixed-sub" class="stat-sub">Housing, utilities &amp; fixed obligations</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Variable Expenses</span>
+              <span id="stat-variable-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-variable-sub" class="stat-sub">Groceries, housing, transport</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Monthly Investments</span>
+              <span id="stat-invest-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-invest-sub" class="stat-sub">Recurring ETF &amp; retirement contributions</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Active Subscriptions</span>
+              <span id="stat-subs-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-subs-sub" class="stat-sub">Streaming &amp; digital services</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">Discretionary Budget</span>
+              <span id="stat-guiltfree-before-val" class="stat-val tabular-nums">—</span>
+              <span id="stat-guiltfree-before-sub" class="stat-sub">Inflow &minus; Fixed &minus; Invest &minus; Variable</span>
+            </div>
+            <div class="stat-box stat-box-highlight">
+              <span class="stat-label">Discretionary (After Subs)</span>
+              <span id="stat-guiltfree-val" class="stat-val text-success tabular-nums">—</span>
+              <span id="stat-guiltfree-sub" class="stat-sub">After active subscriptions</span>
+            </div>
+          </div>
+
+          <!-- Smart Suggestions Panel -->
+          <div class="smart-suggestions-panel" id="smart-suggestions-section">
+            <div class="suggestions-header">
+              <div class="suggestions-title-group">
+                <svg class="suggestions-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+                </svg>
+                <h3 class="suggestions-title">Smart Suggestions &amp; Discrepancies</h3>
+                <span id="suggestions-count-badge" class="badge-count">0</span>
+              </div>
+              <span class="suggestions-sub">Cross-referenced against verified bank &amp; credit card CSV history</span>
+            </div>
+
+            <div id="suggestions-container" class="suggestions-grid">
+              <!-- Rendered dynamically by app.js -->
+            </div>
+
+            <div id="suggestions-empty-state" class="suggestions-empty hidden">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
+              <span>All smart suggestions resolved! Recurring budget matches bank transactions.</span>
+            </div>
+          </div>
+
+          <!-- Recurring Expenses List Section -->
+          <div class="recurring-manager-section" id="recurring-manager-section">
+            <div class="recurring-section-header">
+              <div class="recurring-tabs" role="tablist">
+                <button type="button" class="rec-tab-btn active" data-rec-group="all" id="tab-rec-all">
+                  All Items <span id="badge-rec-all-count" class="tab-badge">0</span>
+                </button>
+                <button type="button" class="rec-tab-btn" data-rec-group="fixed" id="tab-rec-fixed">
+                  Fixed Expenses <span id="badge-rec-fixed-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="rec-tab-btn" data-rec-group="variable" id="tab-rec-variable">
+                  Variable Expenses <span id="badge-rec-variable-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="rec-tab-btn" data-rec-group="investment" id="tab-rec-investment">
+                  Investments <span id="badge-rec-invest-sum" class="tab-badge">—</span>
+                </button>
+                <button type="button" class="rec-tab-btn" data-rec-group="subscription" id="tab-rec-subscription">
+                  Subscriptions <span id="badge-rec-subs-sum" class="tab-badge">—</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="table-responsive">
+              <table class="data-table recurring-table" id="recurring-table">
+                <thead>
+                  <tr>
+                    <th class="th-sortable" data-rec-sort="active" data-sort-type="value" style="width: 70px; text-align: center;">Active <span class="sort-icon" id="rec-sort-icon-active"></span></th>
+                    <th class="th-sortable" data-rec-sort="name" data-sort-type="alpha">Name &amp; Details <span class="sort-icon" id="rec-sort-icon-name"></span></th>
+                    <th class="th-sortable" data-rec-sort="group" data-sort-type="alpha">Group <span class="sort-icon" id="rec-sort-icon-group"></span></th>
+                    <th class="th-sortable" data-rec-sort="paidFrom" data-sort-type="alpha">Paid From <span class="sort-icon" id="rec-sort-icon-paidFrom"></span></th>
+                    <th class="th-sortable th-amount" data-rec-sort="amount" data-sort-type="value">Monthly Amount <span class="sort-icon" id="rec-sort-icon-amount"></span></th>
+                    <th class="th-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="recurring-tbody">
+                  <!-- Rendered dynamically by app.js -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- ========================================================
+         VIEW 2: DATA IMPORT (TRANSACTIONS & PORTFOLIO CSV IMPORT)
+         Hidden on initial load
+         ======================================================== -->
+    <section id="view-transactions" class="view-container hidden" data-view="transactions" style="display: none;">
+      <div class="tx-view-layout">
+
+        <!-- Collapsible Card: Data Import Upload Zone -->
+        <article class="dash-card dash-card-full" id="card-data-import-upload">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <h2 class="card-title">Data Import &mdash; Bank, Credit Card &amp; Investment Portfolio CSVs</h2>
+            </div>
+          </div>
+
+          <!-- CSV File Drag & Drop Zone -->
+          <div id="csv-drop-zone" class="csv-drop-zone" title="Drop bank, credit card, or investment portfolio CSV files here">
+            <svg class="csv-drop-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <div class="csv-drop-title">Drag &amp; drop bank, credit card, or investment portfolio CSV files here</div>
+            <div class="csv-drop-subtitle">Auto-recognizes bank statements &amp; investment portfolio holdings (CSV)</div>
+            <input type="file" id="csv-file-input" accept=".csv,text/csv" multiple class="hidden">
+
+            <div class="csv-badges">
+              <span class="csv-badge">✓ Bank &amp; Credit Card CSVs</span>
+              <span class="csv-badge">✓ Auto-Detect Investment Portfolio CSVs</span>
+              <span class="csv-badge">✓ Collision-Proof Deduplication</span>
+              <span class="csv-badge">✓ Automatic Internal Transfer Isolation</span>
+            </div>
+          </div>
+        </article>
+
+        <!-- Collapsible Card: Imported Transactions Ledger -->
+        <article class="dash-card dash-card-full" id="card-data-import-transactions">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+              <h2 class="card-title">Imported Transactions Ledger</h2>
+            </div>
+          </div>
+
+        <!-- Controls Toolbar -->
+        <div class="tx-toolbar">
+          <!-- Row 1: Search & Filter Selectors -->
+          <div class="toolbar-filters-row">
+            <div class="search-box-wrapper">
+              <svg class="search-input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="11" cy="11" r="8"></circle>
+                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              </svg>
+              <input type="text" id="tx-search" class="search-input" placeholder="Search merchant, description, notes, category, account, amount..." autocomplete="off">
+              <button type="button" id="btn-clear-search" class="btn-clear-search hidden" title="Clear search text">&times;</button>
+            </div>
+
+            <!-- Account Filter -->
+            <select id="filter-account" class="form-select" title="Filter by bank/card account">
+              <option value="all">All Accounts</option>
+              <option value="main">Main Checking</option>
+              <option value="savings">Savings Account</option>
+              <option value="credit">Credit Card</option>
+            </select>
+
+            <!-- Category Filter -->
+            <select id="filter-category" class="form-select" title="Filter by expense/income category">
+              <option value="all">All Categories</option>
+              <!-- Filled dynamically by app.js -->
+            </select>
+
+            <!-- Internal Transfer Filter -->
+            <select id="filter-internal" class="form-select" title="Filter by transaction type">
+              <option value="all">All Types</option>
+              <option value="exclude_internal">External Spend &amp; Income Only</option>
+              <option value="only_internal">Internal Transfers Only</option>
+            </select>
+
+            <!-- Clear All Filters -->
+            <button type="button" id="btn-clear-filters" class="btn btn-sm btn-ghost" title="Reset all search queries and dropdown filters">
+              Reset Filters
+            </button>
+          </div>
+
+          <!-- Row 2: Bulk Actions & Pagination Controls -->
+          <div class="toolbar-actions-row">
+            <div class="actions-left">
+              <button type="button" id="btn-bulk-delete" class="btn btn-sm btn-danger" disabled title="Delete selected transactions">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                Bulk Delete
+                <span id="selected-count" class="badge-count">0</span>
+              </button>
+              <span id="selection-summary" class="selection-info">No transactions selected</span>
+            </div>
+
+            <div class="actions-right">
+              <span id="tx-count-summary" class="tx-count-summary">Showing 0 of 0</span>
+
+              <label class="tx-count-summary" style="display: flex; align-items: center; gap: 0.35rem;">
+                Page size:
+                <select id="select-page-size" class="form-select form-select-sm">
+                  <option value="25">25</option>
+                  <option value="50" selected>50</option>
+                  <option value="100">100</option>
+                  <option value="250">250</option>
+                  <option value="all">All</option>
+                </select>
+              </label>
+
+              <div class="pagination-controls">
+                <button type="button" id="btn-first-page" class="btn-pager" title="First page">&laquo;</button>
+                <button type="button" id="btn-prev-page" class="btn-pager" title="Previous page">&lsaquo; Prev</button>
+                <span id="page-info" class="page-info tabular-nums">Page 1 of 1</span>
+                <button type="button" id="btn-next-page" class="btn-pager" title="Next page">Next &rsaquo;</button>
+                <button type="button" id="btn-last-page" class="btn-pager" title="Last page">&raquo;</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Transaction Table Container -->
+        <div class="tx-table-container">
+          <div class="table-responsive">
+            <table id="tx-table" class="data-table">
+              <thead>
+                <tr>
+                  <th class="th-cb">
+                    <input type="checkbox" id="select-all-tx" title="Select / deselect all visible rows on this page">
+                  </th>
+                  <th class="th-sortable" data-sort="date" data-sort-type="value">
+                    Date <span class="sort-icon" id="sort-icon-date">▼</span>
+                  </th>
+                  <th class="th-sortable" data-sort="accountName" data-sort-type="alpha">
+                    Account <span class="sort-icon" id="sort-icon-accountName"></span>
+                  </th>
+                  <th class="th-sortable" data-sort="merchant" data-sort-type="alpha">
+                    Merchant / Description <span class="sort-icon" id="sort-icon-merchant"></span>
+                  </th>
+                  <th class="th-sortable" data-sort="category" data-sort-type="alpha">
+                    Category <span class="sort-icon" id="sort-icon-category"></span>
+                  </th>
+                  <th class="th-sortable th-amount" data-sort="amount" data-sort-type="value">
+                    Amount <span class="sort-icon" id="sort-icon-amount"></span>
+                  </th>
+                  <th class="th-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="tx-table-body">
+                <!-- Rendered dynamically by app.js -->
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Empty State (when 0 rows match search/filter) -->
+          <div id="tx-empty-state" class="empty-state hidden">
+            <svg class="empty-state-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              <line x1="8" y1="11" x2="14" y2="11"></line>
+            </svg>
+            <h4>No matching transactions found</h4>
+            <p>Try clearing your search query or adjusting your account and category filters.</p>
+            <button type="button" id="btn-reset-search-empty" class="btn btn-sm btn-primary">
+              Clear Search &amp; Filters
+            </button>
+          </div>
+        </div>
+        </article>
+
+      </div>
+    </section>
+
+    <!-- ========================================================
+         VIEW 3: AI FINANCIAL AND INVESTMENT ADVISOR TAB
+         Hidden on initial load
+         ======================================================== -->
+    <section id="view-advisor" class="view-container hidden" data-view="advisor" style="display: none;">
+      <div class="dashboard-grid">
+
+        <!-- Top Page Banner: How Advice Is Generated & Resources Used (Explains All Sections) -->
+        <article class="dash-card dash-card-full advisor-methodology-card" id="card-advisor-methodology">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10"></circle>
+                <line x1="12" y1="16" x2="12" y2="12"></line>
+                <line x1="12" y1="8" x2="12.01" y2="8"></line>
+              </svg>
+              <h2 class="card-title">How Advice Is Generated &amp; Resources Used</h2>
+            </div>
+            <span class="badge-mini" style="font-size: 0.72rem; background: var(--primary-bg); color: var(--primary); border: 1px solid rgba(56, 189, 248, 0.3); padding: 0.12rem 0.55rem; border-radius: 9999px;">
+              100% Local &bull; Zero Cloud Upload
+            </span>
+          </div>
+
+          <div id="advisor-methodology-banner" class="advisor-methodology-banner">
+            <div class="advisor-methodology-body">
+              <p class="advisor-methodology-text">
+                <strong>Method &amp; Resources Used:</strong> All advice is calculated locally in your browser using deterministic financial models over your imported bank/card transactions, recurring budget items, asset ledger &amp; investment portfolio holdings (recalculated with daily ECB/Frankfurter FX rates), and your learned feedback preferences (Done/Rejected items).
+              </p>
+              <div class="advisor-methodology-sections">
+                <div class="advisor-method-item">
+                  <strong>1. AI Financial &amp; Investment Advisor</strong>
+                  <span>Detects category spending spikes against rolling 3&ndash;6 month baselines, flags merchant concentrations, scores investment consistency, ranks quantified annual savings actions, and benchmarks recurring provider alternatives.</span>
+                </div>
+                <div class="advisor-method-item">
+                  <strong>2. Portfolio Rebalancing Overview</strong>
+                  <span>Aggregates all holdings in your chosen scope (Financial, Liquid Only, or Total Wealth) to compute your portfolio balance score, maximum allocation drift, single-stock concentration, and weighted annual fee drag (TER).</span>
+                </div>
+                <div class="advisor-method-item">
+                  <strong>3. Current vs. Target Allocation &amp; Drift</strong>
+                  <span>Compares your actual asset-class weights against preset risk profiles or custom target sliders using a &plusmn;2.0% tolerance band.</span>
+                </div>
+                <div class="advisor-method-item">
+                  <strong>4. Rebalancing Suggestions &amp; Execution Plan</strong>
+                  <span>Generates prioritized adjustment playbooks, step-by-step buy/sell trade amounts, and tax-aware cash-flow DCA routing so new contributions close allocation gaps without unnecessary selling.</span>
+                </div>
+                <div class="advisor-method-item">
+                  <strong>5. Underlying Holdings &amp; Asset Class Mapping</strong>
+                  <span>Maps every individual asset and portfolio position to its target asset class bucket, estimated annual TER, and hold, diversify, or optimize verdict.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 0: AI Financial & Investment Advisor (Merged from Main Dashboard) -->
+        <article class="dash-card dash-card-full" id="card-advisor">
+          <!-- Card Header -->
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+              </svg>
+              <div>
+                <h2 class="card-title">AI Financial &amp; Investment Advisor</h2>
+                <p id="advisor-card-subtitle" class="text-muted" style="font-size: 0.8rem; margin-top: 0.15rem;">
+                  Automated intelligence: spending anomaly detection, cash drag deployment &amp; tax-aware ETF portfolio optimization
+                </p>
+              </div>
+            </div>
+            <div class="header-ctrl-group" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span class="card-badge" id="advisor-card-status-badge" style="background-color: var(--primary-bg); color: var(--primary); border-color: rgba(56, 189, 248, 0.3);">
+                Live Analysis Ready
+              </span>
+              <button type="button" id="btn-advisor-reevaluate" class="btn btn-sm btn-secondary" title="Re-run comprehensive financial and investment advisor analysis">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/>
+                </svg>
+                Re-evaluate
+              </button>
+              <button type="button" id="btn-advisor-open-modal" class="btn btn-sm btn-primary" title="Open complete post-upload and investment advisor report">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="16" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                </svg>
+                View Full Insights &rarr;
+              </button>
+              <button type="button" id="btn-open-advisor-insights" class="btn btn-sm btn-primary" style="display: none;" aria-hidden="true">
+                Open Insights
+              </button>
+            </div>
+          </div>
+
+          <!-- Hero Metrics Grid (Dynamic Key Health Dimensions) -->
+          <div class="advisor-hero-grid">
+            <!-- Metric 1: Total Annual Savings -->
+            <div class="stat-box advisor-stat-highlight advisor-savings-tile" id="advisor-tile-annual-savings">
+              <div class="advisor-tile-label-row">
+                <span class="stat-label">Total Identified Annual Savings</span>
+                <span class="advisor-info-trigger" tabindex="0" aria-label="How Total Identified Annual Savings is calculated">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="16" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                  </svg>
+                  <div class="advisor-savings-tooltip" id="advisor-savings-breakdown-tooltip" role="tooltip">
+                    <!-- Dynamically populated by js/app.js -->
+                  </div>
+                </span>
+              </div>
+              <span id="advisor-total-annual-savings" class="stat-val tabular-nums text-success">—</span>
+              <span id="advisor-card-annual-val" class="stat-val tabular-nums text-success" style="display: none;">—</span>
+              <span id="advisor-total-monthly-savings" class="stat-sub text-muted">—</span>
+              <span id="advisor-card-monthly-val" class="stat-sub text-muted" style="display: none;">—</span>
+            </div>
+
+            <!-- Metric 2: Top Savings Action -->
+            <div class="stat-box">
+              <span class="stat-label">Top Savings Action</span>
+              <span id="advisor-top-action-title" class="stat-val text-truncate" title="Top Recommendation">—</span>
+              <span id="advisor-card-top-action-title" style="display: none;">—</span>
+              <span id="advisor-top-action-sub" class="stat-sub text-success">—</span>
+              <span id="advisor-card-top-action-desc" style="display: none;">—</span>
+            </div>
+
+            <!-- Metric 3: Investment Consistency Score -->
+            <div class="stat-box">
+              <span class="stat-label">Investment Consistency</span>
+              <div style="display: flex; align-items: baseline; gap: 0.5rem;">
+                <span id="advisor-consistency-score" class="stat-val tabular-nums text-primary">—</span>
+                <span id="advisor-card-consistency-val" style="display: none;">—</span>
+                <span id="advisor-consistency-badge" class="badge-mini text-success" style="font-size: 0.72rem; font-weight: 700;">—</span>
+              </div>
+              <span id="advisor-consistency-sub" class="stat-sub text-muted">—</span>
+              <span id="advisor-card-consistency-sub" style="display: none;">—</span>
+            </div>
+
+            <!-- Metric 4: Country-Dependent Tax / Retirement Tile (Shown dynamically when localized tax context is active) -->
+            <div class="stat-box hidden" id="advisor-tile-retirement">
+              <span class="stat-label" id="advisor-retirement-label">Tax-Advantaged Retirement</span>
+              <span id="advisor-retirement-status-val" class="stat-val tabular-nums text-success">—</span>
+              <span id="advisor-retirement-status-sub" class="stat-sub text-muted">—</span>
+            </div>
+          </div>
+
+          <!-- Two-Column Quick Radar & Priority Recommendations -->
+          <div class="advisor-detail-grid">
+            <!-- Left Column: Spending Radar & Anomalies -->
+            <div class="advisor-subpanel">
+              <div class="advisor-subpanel-header">
+                <h3 class="advisor-subpanel-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-warning">
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                    <line x1="12" y1="9" x2="12" y2="13"></line>
+                    <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                  </svg>
+                  Spending Anomaly &amp; Concentration Radar
+                </h3>
+                <span id="advisor-card-anomaly-count" class="badge-count">0 alerts</span>
+              </div>
+              <div id="advisor-card-radar-content" class="advisor-radar-list">
+                <!-- Dynamically populated by app.js -->
+              </div>
+            </div>
+
+            <!-- Right Column: Priority Optimization Actions -->
+            <div class="advisor-subpanel">
+              <div class="advisor-subpanel-header">
+                <h3 class="advisor-subpanel-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-success">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  Prioritized Action Items
+                </h3>
+                <span id="advisor-card-actions-count" class="badge-count">Top Actions</span>
+              </div>
+              <div id="advisor-card-actions-list" class="advisor-actions-list">
+                <!-- Dynamically populated by app.js -->
+              </div>
+              <ul id="advisor-card-insights-list" style="display: none;"></ul>
+            </div>
+          </div>
+
+          <!-- Recurring Purchase Alternatives & Learned Feedback Strip -->
+          <div class="advisor-subpanel" style="margin-top: 1rem;" id="advisor-card-alternatives-panel">
+            <div class="advisor-subpanel-header">
+              <h3 class="advisor-subpanel-title">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-primary">
+                  <path d="M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5"></path>
+                </svg>
+                Recurring Item Purchase &amp; Provider Alternatives
+              </h3>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span id="advisor-card-learned-badge" class="badge-count hidden" title="Number of preferences learned from your feedback">0 learned</span>
+                <span id="advisor-card-alternatives-count" class="badge-count">0 alternatives</span>
+              </div>
+            </div>
+            <div id="advisor-card-alternatives-list" class="advisor-actions-list">
+              <!-- Dynamically populated by app.js -->
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 0b: Country-Aware Tax Optimization Section -->
+        <article class="dash-card dash-card-full" id="card-tax-optimization">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon text-success" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                <polyline points="9 12 11 14 15 10"></polyline>
+              </svg>
+              <div>
+                <h2 class="card-title">Tax Optimization</h2>
+                <p id="tax-opt-subtitle" class="text-muted" style="font-size: 0.8rem; margin-top: 0.15rem;">
+                  Personalized tax-efficiency evaluation based on your selected Tax Residence country and portfolio holdings
+                </p>
+              </div>
+            </div>
+            <div class="header-ctrl-group" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span id="tax-opt-country-badge" class="card-badge" style="background-color: var(--primary-bg); color: var(--primary); border-color: rgba(56, 189, 248, 0.3);">
+                Tax Residence: International
+              </span>
+              <span id="tax-opt-savings-badge" class="card-badge" style="background-color: var(--success-bg); color: var(--success); border-color: rgba(52, 211, 153, 0.3);">
+                Evaluating...
+              </span>
+            </div>
+          </div>
+
+          <div id="tax-opt-opportunities-grid" class="tax-opt-grid">
+            <!-- Dynamically populated by js/app.js via PFD.Advisor.analyzeTaxOptimization -->
+          </div>
+        </article>
+
+        <!-- Unified Card: Investment Advisor (Suggestions First, then Scope/KPIs & Allocation/Drift) -->
+        <article class="dash-card dash-card-full" id="card-rebalance-overview">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon text-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 3v18"></path>
+                <path d="M5 7h14"></path>
+                <path d="M3 14l2-7 2 7a2.5 2.5 0 0 1-4 0z"></path>
+                <path d="M17 14l2-7 2 7a2.5 2.5 0 0 1-4 0z"></path>
+              </svg>
+              <div>
+                <h2 class="card-title">Investment Advisor</h2>
+                <p id="rebalance-card-subtitle" class="text-muted" style="font-size: 0.82rem; margin-top: 0.15rem;">
+                  Prioritized rebalancing suggestions, target allocation modeling, drift detection &amp; tax-aware execution plan
+                </p>
+              </div>
+            </div>
+            <div class="header-ctrl-group" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <span id="rebalance-health-badge" class="card-badge">Analyzing...</span>
+              <button type="button" id="btn-rebalance-reset" class="btn btn-sm btn-ghost" title="Reset target allocation to preset defaults">
+                Reset Targets
+              </button>
+            </div>
+          </div>
+
+          <!-- 1. Rebalancing Suggestions & Execution Plan (First) -->
+          <div id="card-rebalance-actions" class="advisor-subpanel">
+            <div class="advisor-subpanel-header" style="flex-wrap: wrap; gap: 0.6rem;">
+              <div>
+                <h3 class="advisor-subpanel-title" style="margin: 0;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="text-success">
+                    <polyline points="20 6 9 17 4 12"></polyline>
+                  </svg>
+                  Rebalancing Suggestions &amp; Execution Plan
+                </h3>
+                <p class="text-muted" style="font-size: 0.78rem; margin: 0.15rem 0 0 0;">
+                  Prioritized portfolio adjustments, immediate sell/buy trades, and tax-free monthly DCA routing
+                </p>
+              </div>
+              <div class="rebalance-pill-group" role="group" aria-label="Execution Mode">
+                <button type="button" class="rebal-pill active" data-rebal-mode="trades" id="btn-rebal-mode-trades">
+                  Immediate Rebalance Trades
+                </button>
+                <button type="button" class="rebal-pill" data-rebal-mode="cashflow" id="btn-rebal-mode-cashflow">
+                  Tax-Free Cash-Flow DCA Routing
+                </button>
+              </div>
+            </div>
+
+            <!-- Executive Playbook Cards -->
+            <div id="rebalance-playbook-grid" class="rebalance-playbook-grid" style="margin-top: 0.85rem;">
+              <!-- Rendered dynamically by js/app.js -->
+            </div>
+
+            <!-- Mode A: Immediate Rebalance Drift & Trade Table -->
+            <div id="rebalance-panel-trades" style="margin-top: 1.15rem;">
+              <div class="table-responsive">
+                <table class="data-table" id="rebalance-drift-table">
+                  <thead>
+                    <tr>
+                      <th>Asset Class</th>
+                      <th class="th-amount">Current Value (<span class="active-curr-label">EUR</span>)</th>
+                      <th style="text-align: right;">Current %</th>
+                      <th style="text-align: right;">Target %</th>
+                      <th style="text-align: right;">Drift</th>
+                      <th>Action</th>
+                      <th class="th-amount">Rebalance Amount (<span class="active-curr-label">EUR</span>)</th>
+                      <th>Recommended Vehicle</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rebalance-drift-tbody">
+                    <!-- Rendered dynamically -->
+                  </tbody>
+                </table>
+              </div>
+
+              <!-- Concrete Step-by-Step Trade Cards -->
+              <div id="rebalance-trade-steps" class="rebalance-trade-steps" style="margin-top: 1rem;">
+                <!-- Rendered dynamically -->
+              </div>
+            </div>
+
+            <!-- Mode B: Tax-Free Cash-Flow / DCA Rebalancing Panel -->
+            <div id="rebalance-panel-cashflow" class="hidden" style="margin-top: 1.15rem;">
+              <div class="rebalance-cashflow-inputs">
+                <div class="rebal-input-group">
+                  <label for="input-rebal-monthly">Monthly New Investment (<span class="active-curr-label">EUR</span>)</label>
+                  <input type="number" id="input-rebal-monthly" class="form-control tabular-nums" min="0" step="100" value="0">
+                </div>
+                <div class="rebal-input-group">
+                  <label for="input-rebal-lumpsum">One-Time Cash Injection (<span class="active-curr-label">EUR</span>)</label>
+                  <input type="number" id="input-rebal-lumpsum" class="form-control tabular-nums" min="0" step="1000" value="0">
+                </div>
+                <div class="rebal-cashflow-summary-box">
+                  <span class="stat-label">Estimated Time to Target (No Selling)</span>
+                  <span id="rebal-cashflow-eta" class="stat-val tabular-nums text-primary">—</span>
+                  <span id="rebal-cashflow-deficit-sub" class="stat-sub text-muted">—</span>
+                </div>
+              </div>
+
+              <div class="table-responsive" style="margin-top: 1rem;">
+                <table class="data-table" id="rebalance-cashflow-table">
+                  <thead>
+                    <tr>
+                      <th>Underweight Asset Class</th>
+                      <th class="th-amount">Current Deficit (<span class="active-curr-label">EUR</span>)</th>
+                      <th style="text-align: right;">New Flow Share</th>
+                      <th class="th-amount">Suggested Monthly Buy</th>
+                      <th class="th-amount">Suggested Lump-Sum Buy</th>
+                      <th>Recommended ETF / Vehicle</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rebalance-cashflow-tbody">
+                    <!-- Rendered dynamically -->
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2. Scope, Risk Profile Controls & Portfolio Health KPIs -->
+          <div style="margin-top: 1.25rem; padding-top: 1.1rem; border-top: 1px solid var(--border-color);">
+            <div class="rebalance-controls-bar">
+              <div class="rebalance-control-group">
+                <span class="rebalance-control-label">Portfolio Scope</span>
+                <div class="rebalance-pill-group" role="group" aria-label="Portfolio Scope">
+                  <button type="button" class="rebal-pill active" data-rebal-scope="financial" id="btn-rebal-scope-financial">
+                    Financial Portfolio
+                  </button>
+                  <button type="button" class="rebal-pill" data-rebal-scope="liquid" id="btn-rebal-scope-liquid">
+                    Liquid Only
+                  </button>
+                  <button type="button" class="rebal-pill" data-rebal-scope="total" id="btn-rebal-scope-total">
+                    Total Wealth (incl. Real Estate &amp; Unvested)
+                  </button>
+                </div>
+              </div>
+
+              <div class="rebalance-control-group">
+                <span class="rebalance-control-label">Target Risk Profile</span>
+                <div class="rebalance-pill-group" role="group" aria-label="Target Risk Profile">
+                  <button type="button" class="rebal-pill active" data-rebal-preset="balanced" id="btn-rebal-preset-balanced">
+                    Balanced Growth
+                  </button>
+                  <button type="button" class="rebal-pill" data-rebal-preset="aggressive" id="btn-rebal-preset-aggressive">
+                    Aggressive
+                  </button>
+                  <button type="button" class="rebal-pill" data-rebal-preset="conservative" id="btn-rebal-preset-conservative">
+                    Conservative
+                  </button>
+                  <button type="button" class="rebal-pill" data-rebal-preset="custom" id="btn-rebal-preset-custom">
+                    Custom
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 4 KPI Hero Boxes -->
+            <div class="dash-stats-grid" style="margin-top: 1.1rem;">
+              <div class="stat-box">
+                <span class="stat-label">Portfolio Value (In Scope)</span>
+                <span id="rebal-kpi-total" class="stat-val tabular-nums">—</span>
+                <span id="rebal-kpi-total-sub" class="stat-sub text-muted">—</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Portfolio Balance Score</span>
+                <span id="rebal-kpi-score" class="stat-val tabular-nums text-primary">—</span>
+                <span id="rebal-kpi-score-sub" class="stat-sub text-muted">—</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Maximum Allocation Drift</span>
+                <span id="rebal-kpi-drift" class="stat-val tabular-nums text-warning">—</span>
+                <span id="rebal-kpi-drift-sub" class="stat-sub text-muted">—</span>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Single-Stock &amp; Fee Drag</span>
+                <span id="rebal-kpi-concentration" class="stat-val tabular-nums">—</span>
+                <span id="rebal-kpi-ter-sub" class="stat-sub text-muted">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Current vs. Target Allocation & Drift -->
+          <div id="card-rebalance-allocation" style="margin-top: 1.25rem; padding-top: 1.1rem; border-top: 1px solid var(--border-color);">
+            <div class="advisor-subpanel-header" style="margin-bottom: 0.9rem; flex-wrap: wrap; gap: 0.5rem;">
+              <div>
+                <h3 class="advisor-subpanel-title" style="margin: 0;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="18" y1="20" x2="18" y2="10"></line>
+                    <line x1="12" y1="20" x2="12" y2="4"></line>
+                    <line x1="6" y1="20" x2="6" y2="14"></line>
+                  </svg>
+                  Current vs. Target Allocation &amp; Drift
+                </h3>
+                <p id="rebal-preset-desc" class="text-muted" style="font-size: 0.78rem; margin: 0.15rem 0 0 0;">
+                  Adjust target sliders to customize your portfolio blueprint; drift updates in real time.
+                </p>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <span id="rebal-target-sum-badge" class="card-badge">Target Total: 100%</span>
+                <button type="button" id="btn-rebal-normalize" class="btn btn-xs btn-secondary hidden" title="Proportionally normalize custom target percentages to 100%">
+                  Normalize to 100%
+                </button>
+              </div>
+            </div>
+
+            <div class="rebalance-split-grid">
+              <!-- Left: SVG Horizontal Grouped Comparison Chart -->
+              <div class="rebalance-chart-panel">
+                <div id="chart-advisor-rebalance" class="rebalance-chart-container">
+                  <!-- Rendered by PFD.Charts.renderRebalanceComparisonChart -->
+                </div>
+              </div>
+
+              <!-- Right: Interactive Target Sliders -->
+              <div class="rebalance-sliders-panel">
+                <div class="rebalance-sliders-header">
+                  <h3 style="margin: 0; font-size: 0.9rem; font-weight: 700;">Customize Target Weights (%)</h3>
+                  <span class="text-muted" style="font-size: 0.76rem;">Tolerance band: &plusmn;2.0%</span>
+                </div>
+                <div id="advisor-target-sliders" class="rebalance-sliders-list">
+                  <!-- Rendered dynamically by js/app.js -->
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Card 4: Position-Level Portfolio Mapping & Excluded Assets -->
+        <article class="dash-card dash-card-full" id="card-rebalance-positions">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+              <div>
+                <h2 class="card-title">Underlying Holdings &amp; Asset Class Mapping</h2>
+                <p class="text-muted" style="font-size: 0.8rem; margin-top: 0.15rem;">
+                  Every asset in scope mapped to its rebalancing bucket, estimated annual fee (TER), and advisor verdict
+                </p>
+              </div>
+            </div>
+            <span id="rebal-positions-count" class="card-badge">0 positions</span>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table" id="rebalance-positions-table">
+              <thead>
+                <tr>
+                  <th>Position / Asset</th>
+                  <th>Platform</th>
+                  <th>Asset Class Bucket</th>
+                  <th class="th-amount">Market Value (<span class="active-curr-label">EUR</span>)</th>
+                  <th style="text-align: right;">Weight %</th>
+                  <th style="text-align: right;">Est. TER</th>
+                  <th>Advisor Verdict</th>
+                </tr>
+              </thead>
+              <tbody id="rebalance-positions-tbody">
+                <!-- Rendered dynamically -->
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Excluded Positions Footnote -->
+          <div id="rebalance-excluded-box" class="rebalance-excluded-box hidden">
+            <!-- Rendered dynamically when positions are excluded by scope -->
+          </div>
+        </article>
+
+        <!-- Card 5: 10/20/30-Year Compound Growth Projections -->
+        <article class="dash-card dash-card-full" id="card-projections">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                <polyline points="17 6 23 6 23 12"></polyline>
+              </svg>
+              <h2 class="card-title">Stocks &amp; Funds Projections (10, 20 &amp; 30 Years)</h2>
+            </div>
+            <div class="header-ctrl-group">
+              <!-- Scenario Selector Buttons -->
+              <div class="btn-group-sm" role="group" aria-label="Projection Portfolio Scenarios">
+                <button type="button" class="btn btn-xs btn-ghost active" id="btn-scenario-total" data-proj-scenario="total">Total Portfolio</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="btn-scenario-main" data-proj-scenario="main">Main Account</button>
+                <button type="button" class="btn btn-xs btn-ghost" id="btn-scenario-secondary" data-proj-scenario="secondary" data-scenario="secondary">Secondary Portfolio</button>
+              </div>
+              <button type="button" id="btn-reset-projections" class="btn btn-xs btn-secondary" title="Reset sliders to scenario defaults">
+                Reset
+              </button>
+            </div>
+          </div>
+
+          <p class="text-muted" id="proj-scenario-desc" style="font-size: 0.85rem; margin-bottom: 1rem;">
+            Long-term compound wealth projections based on current stock/fund holdings and active recurring investment contributions.
+          </p>
+
+          <!-- Interactive Sliders Controls Panel -->
+          <div class="projections-controls-panel">
+            <div class="proj-slider-group">
+              <div class="proj-slider-header">
+                <label for="slider-return-rate" class="proj-slider-label">Expected Annual Return</label>
+                <span id="proj-val-rate" class="proj-slider-val tabular-nums">7.0%</span>
+              </div>
+              <input type="range" id="slider-return-rate" min="4" max="12" step="0.5" value="7" class="proj-slider">
+              <div class="proj-slider-scale">
+                <span>4%</span>
+                <span>6%</span>
+                <span>8%</span>
+                <span>10%</span>
+                <span>12%</span>
+              </div>
+            </div>
+
+            <div class="proj-slider-group">
+              <div class="proj-slider-header">
+                <label for="slider-contribution" class="proj-slider-label">Monthly Investment Contribution</label>
+                <span id="proj-val-pmt" class="proj-slider-val tabular-nums">— / mo</span>
+              </div>
+              <input type="range" id="slider-contribution" min="0" max="4000" step="50" value="0" class="proj-slider">
+              <div class="proj-slider-scale">
+                <span id="scale-pmt-min">0</span>
+                <span id="scale-pmt-mid1">1k</span>
+                <span id="scale-pmt-mid2">2k</span>
+                <span id="scale-pmt-mid3">3k</span>
+                <span id="scale-pmt-max">4k EUR</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 Milestone Stat Boxes -->
+          <div class="dash-stats-grid" style="margin-top: 1rem;">
+            <div class="stat-box">
+              <span class="stat-label">10-Year Horizon</span>
+              <span id="proj-stat-10y" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="proj-sub-10y">Contributions: — | Interest: —</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">20-Year Horizon</span>
+              <span id="proj-stat-20y" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="proj-sub-20y">Contributions: — | Interest: —</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label">30-Year Horizon</span>
+              <span id="proj-stat-30y" class="stat-val tabular-nums">—</span>
+              <span class="stat-sub" id="proj-sub-30y">Contributions: — | Interest: —</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-label" id="proj-label-extra">Secondary (30y)</span>
+              <span id="proj-stat-extra" class="stat-val tabular-nums text-success">—</span>
+              <span class="stat-sub" id="proj-sub-extra">Secondary portfolio projection</span>
+            </div>
+          </div>
+
+          <!-- Pure Zero-Dependency SVG Area Chart Container -->
+          <div class="projections-chart-wrapper" style="margin-top: 1.5rem;">
+            <div class="projections-chart-container" id="chart-projections-area">
+              <!-- Rendered dynamically by js/charts.js -->
+            </div>
+          </div>
+        </article>
+
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ========================================================
+       MODAL 1: EDIT TRANSACTION MODAL
+       ======================================================== -->
+  <div id="edit-tx-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="edit-modal-title">Edit Transaction</h3>
+        <button type="button" id="btn-close-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="edit-tx-form">
+        <div class="modal-body">
+          <input type="hidden" id="edit-tx-id">
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="edit-tx-date">Date</label>
+              <input type="text" id="edit-tx-date" class="form-input readonly" readonly>
+            </div>
+            <div class="form-group col-6">
+              <label for="edit-tx-account">Account</label>
+              <input type="text" id="edit-tx-account" class="form-input readonly" readonly>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="edit-tx-merchant">Merchant</label>
+            <input type="text" id="edit-tx-merchant" class="form-input" required autocomplete="off">
+          </div>
+
+          <div class="form-group">
+            <label for="edit-tx-description">Description / Location</label>
+            <input type="text" id="edit-tx-description" class="form-input" autocomplete="off">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="edit-tx-category">Category</label>
+              <select id="edit-tx-category" class="form-select" style="width: 100%;">
+                <!-- Dynamically filled with options -->
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="edit-tx-amount">Amount (<span id="edit-tx-curr-label">EUR</span>)</label>
+              <input type="number" id="edit-tx-amount" step="0.01" class="form-input" required>
+            </div>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label" for="edit-tx-is-internal">
+              <input type="checkbox" id="edit-tx-is-internal">
+              <span>Mark as Internal Transfer (excluded from living expenses/income)</span>
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label for="edit-tx-notes">User Notes</label>
+            <textarea id="edit-tx-notes" class="form-textarea" rows="2" placeholder="Optional notes..."></textarea>
+          </div>
+
+          <!-- Investment Account Purchase Details (shown when transfer to investment account is detected) -->
+          <div id="edit-tx-investment-section" class="form-section-investment hidden">
+            <div class="investment-section-header">
+              <span class="investment-section-title">📈 Investment Purchase Details</span>
+              <span class="badge badge-investment-tag" id="edit-tx-investment-badge">Investment Transfer Detected</span>
+            </div>
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="edit-tx-ticker">Ticker Symbol</label>
+                <input type="text" id="edit-tx-ticker" class="form-input" placeholder="e.g. VT, VTI, IWDA" list="edit-tx-ticker-datalist" autocomplete="off">
+                <datalist id="edit-tx-ticker-datalist"></datalist>
+              </div>
+              <div class="form-group col-6">
+                <label for="edit-tx-stock-price">Stock Price at Purchase</label>
+                <input type="number" id="edit-tx-stock-price" step="0.0001" min="0" class="form-input" placeholder="Price at purchase">
+              </div>
+            </div>
+            <div class="previous-tickers-wrapper" id="edit-tx-previous-tickers-box">
+              <span class="tickers-list-label">Previously selected tickers:</span>
+              <div class="ticker-chips-list" id="edit-tx-ticker-chips">
+                <!-- Dynamically populated with previously selected tickers -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Deposit Asset Link Details (shown when category 'Deposit' is selected) -->
+          <div id="edit-tx-deposit-section" class="form-section-deposit hidden">
+            <div class="deposit-section-header">
+              <span class="deposit-section-title">🏦 Linked Deposit Asset</span>
+              <span class="badge badge-deposit-tag" id="edit-tx-deposit-badge">Adds to Assets → Deposits</span>
+            </div>
+            <p class="deposit-section-hint">
+              Saving this transaction with category <strong>Deposit</strong> automatically adds and syncs its amount to <strong>Deposits</strong> under Assets &amp; Net Worth.
+            </p>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label for="edit-tx-deposit-name">Deposit Asset Name (optional)</label>
+              <input type="text" id="edit-tx-deposit-name" class="form-input" placeholder="Defaults to merchant / description" autocomplete="off">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-tx" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 2: CONFIRMATION DIALOG MODAL
+       ======================================================== -->
+  <div id="confirm-dialog" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-dialog-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h3 id="confirm-dialog-title">Confirm Action</h3>
+        <button type="button" id="btn-close-confirm" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="confirm-dialog-message" class="text-secondary" style="font-size: 0.9rem;">Are you sure you want to proceed?</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-confirm-cancel" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="btn-confirm-ok" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 3: ADD / EDIT RECURRING ITEM MODAL
+       ======================================================== -->
+  <div id="modal-recurring" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-recurring-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-recurring-title">Add Recurring Item</h3>
+        <button type="button" id="btn-close-rec-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-recurring">
+        <div class="modal-body">
+          <input type="hidden" id="rec-id">
+
+          <div class="form-group">
+            <label for="rec-name">Item Name</label>
+            <input type="text" id="rec-name" class="form-input" required autocomplete="off" placeholder="e.g. Rent, Streaming, Index ETF">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="rec-group">Budget Group</label>
+              <select id="rec-group" class="form-select" style="width: 100%;">
+                <option value="fixed">Fixed Expenses</option>
+                <option value="variable">Variable Expenses</option>
+                <option value="investment">Recurring Investments</option>
+                <option value="subscription">Subscriptions</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="rec-amount">Monthly Amount (<span id="rec-curr-label">EUR</span>)</label>
+              <input type="number" id="rec-amount" step="0.01" min="0" class="form-input" required placeholder="0.00">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-4">
+              <label for="rec-paid-from">Paid From Account</label>
+              <select id="rec-paid-from" class="form-select" style="width: 100%;">
+                <option value="main">Main Checking</option>
+                <option value="credit">Credit Card</option>
+                <option value="savings">Savings Account</option>
+              </select>
+            </div>
+            <div class="form-group col-4">
+              <label for="rec-currency">Currency</label>
+              <select id="rec-currency" class="form-select" style="width: 100%;">
+                <option value="EUR">EUR</option>
+                <option value="USD">USD</option>
+                <option value="GBP">GBP</option>
+                <option value="CZK">CZK</option>
+              </select>
+            </div>
+            <div class="form-group col-4">
+              <label for="rec-cadence">Renewal Cadence</label>
+              <select id="rec-cadence" class="form-select" style="width: 100%;">
+                <option value="monthly">Monthly</option>
+                <option value="quarterly">Quarterly</option>
+                <option value="bi-annually">Bi-Annually (6 Months)</option>
+                <option value="annually">Annually (Yearly)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label" for="rec-active">
+              <input type="checkbox" id="rec-active" checked>
+              <span>Active in monthly budget calculations</span>
+            </label>
+          </div>
+
+          <div class="form-group">
+            <label for="rec-notes">Notes / Standing Order Info</label>
+            <textarea id="rec-notes" class="form-textarea" rows="2" placeholder="Optional notes..."></textarea>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-rec-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-recurring" class="btn btn-primary">Save Item</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 4: ADD / EDIT ASSET MODAL
+       ======================================================== -->
+  <div id="modal-asset" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-asset-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-asset-title">Add Asset</h3>
+        <button type="button" id="btn-close-asset-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-asset">
+        <div class="modal-body">
+          <input type="hidden" id="asset-id">
+          <input type="hidden" id="asset-holding-edit-id">
+
+          <!-- Category FIRST so the dialog style switches right away -->
+          <div class="form-group">
+            <label for="asset-category">Asset Category</label>
+            <select id="asset-category" class="form-select" style="width: 100%;">
+              <option value="liquid">Liquid Assets</option>
+              <option value="investmentHolding">Investment Portfolio Holding</option>
+              <option value="nonLiquid">Non-Liquid Assets</option>
+              <option value="deposits">Rental Deposits</option>
+              <option value="realEstate">Real Estate</option>
+            </select>
+          </div>
+
+          <!-- Standard Asset Fields (Liquid, Non-Liquid, Deposits, Real Estate) -->
+          <div id="group-standard-asset-fields">
+            <div class="form-row">
+              <div class="form-group col-6" id="group-asset-name">
+                <label for="asset-name">Asset Name</label>
+                <input type="text" id="asset-name" class="form-input" required autocomplete="off" placeholder="e.g. Savings account, Brokerage, ETF Fund">
+              </div>
+              <div class="form-group col-6" id="group-asset-value">
+                <label for="asset-value">Asset Value</label>
+                <input type="number" id="asset-value" step="0.01" min="0" class="form-input" required placeholder="0.00">
+              </div>
+            </div>
+
+            <!-- Dedicated Real Estate Fields (Shown conditionally when Category is Real Estate) -->
+            <div id="group-realestate-fields" class="hidden" style="margin-bottom: 1rem; padding: 0.85rem; background: var(--bg-surface-elevated, rgba(16,185,129,0.05)); border: 1px solid var(--border-subtle, rgba(16,185,129,0.25)); border-radius: 6px;">
+              <div class="form-row">
+                <div class="form-group col-6">
+                  <label for="asset-market-value">Market Value</label>
+                  <input type="number" id="asset-market-value" step="0.01" min="0" class="form-input" placeholder="e.g. 300000.00">
+                </div>
+                <div class="form-group col-6">
+                  <label for="asset-mortgage-left">Remaining Mortgage</label>
+                  <input type="number" id="asset-mortgage-left" step="0.01" min="0" class="form-input" placeholder="e.g. 100000.00">
+                </div>
+              </div>
+              <div class="form-row" style="margin-top: 0.5rem;">
+                <div class="form-group col-6">
+                  <label for="asset-mortgage-years">Mortgage Years Remaining <span class="text-muted">(Optional)</span></label>
+                  <input type="number" id="asset-mortgage-years" step="1" min="0" class="form-input" placeholder="Optional, e.g. 25">
+                </div>
+                <div class="form-group col-6">
+                  <label for="asset-mortgage-interest">Mortgage Interest Rate % <span class="text-muted">(Optional)</span></label>
+                  <input type="number" id="asset-mortgage-interest" step="0.01" min="0" class="form-input" placeholder="Optional, e.g. 3.79">
+                </div>
+              </div>
+              <div id="asset-net-equity-preview" class="asset-net-equity" style="margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px dashed var(--border-subtle, rgba(16,185,129,0.2)); font-size: 0.82rem; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center;">
+                <span>Net Equity (Market Value &minus; Mortgage):</span>
+                <strong id="asset-equity-calc-val" style="color: #10b981; font-family: monospace; font-size: 0.95rem;">0.00 EUR</strong>
+              </div>
+            </div>
+
+            <!-- Dedicated RSU Holding Fields (Equity Holding Format: Symbol, Shares, Last Price, Price Currency, Cost Basis) -->
+            <div id="group-rsu-fields" class="hidden" style="margin-bottom: 1rem; padding: 0.85rem; background: var(--bg-surface-elevated, rgba(56,189,248,0.06)); border: 1px solid var(--border-subtle, rgba(56,189,248,0.3)); border-radius: 6px;">
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; flex-wrap: wrap; gap: 0.35rem;">
+                <strong style="font-size: 0.82rem; color: var(--primary, #38bdf8);">RSU Position (Equity Holding Format &bull; Daily Valuation)</strong>
+                <span id="asset-rsu-daily-badge" class="badge-mini text-muted" style="font-size: 0.72rem;">Daily sync active</span>
+              </div>
+              <div class="form-row">
+                <div class="form-group col-6">
+                  <label for="asset-rsu-symbol">Ticker Symbol</label>
+                  <input type="text" id="asset-rsu-symbol" class="form-input" placeholder="e.g. AAPL, MSFT">
+                </div>
+                <div class="form-group col-6">
+                  <label for="asset-rsu-shares">Shares / Position</label>
+                  <input type="number" id="asset-rsu-shares" step="0.0001" min="0" class="form-input" placeholder="0.0000">
+                </div>
+              </div>
+              <div class="form-row" style="margin-top: 0.5rem;">
+                <div class="form-group col-4">
+                  <label for="asset-rsu-last-price">Last Price</label>
+                  <input type="number" id="asset-rsu-last-price" step="0.01" min="0" class="form-input" placeholder="0.00">
+                </div>
+                <div class="form-group col-4">
+                  <label for="asset-rsu-price-currency">Price Currency</label>
+                  <select id="asset-rsu-price-currency" class="form-select" style="width: 100%;">
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="GBP">GBP</option>
+                    <option value="GBp">GBp</option>
+                    <option value="CZK">CZK</option>
+                  </select>
+                </div>
+                <div class="form-group col-4">
+                  <label for="asset-rsu-cost-basis">Cost Basis (Native)</label>
+                  <input type="number" id="asset-rsu-cost-basis" step="0.01" min="0" class="form-input" placeholder="Optional">
+                </div>
+              </div>
+              <div id="asset-rsu-valuation-preview" style="margin-top: 0.6rem; padding-top: 0.5rem; border-top: 1px dashed var(--border-subtle, rgba(56,189,248,0.25)); font-size: 0.82rem; color: var(--text-secondary); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.35rem;">
+                <span>Daily Market Value (Shares &times; Price):</span>
+                <strong id="asset-rsu-calc-val" style="color: #38bdf8; font-family: monospace; font-size: 0.92rem;">0.00 EUR</strong>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="asset-currency">Currency</label>
+                <select id="asset-currency" class="form-select" style="width: 100%;">
+                  <option value="EUR">EUR</option>
+                  <option value="USD">USD</option>
+                  <option value="__other__">+ Add another currency...</option>
+                </select>
+                <input type="text" id="asset-currency-other" class="form-input hidden" style="margin-top: 0.45rem; text-transform: uppercase;" placeholder="Enter currency code (e.g. GBP, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="5" autocomplete="off">
+              </div>
+              <div class="form-group col-6">
+                <label for="asset-institution">Institution / Platform</label>
+                <input type="text" id="asset-institution" class="form-input" placeholder="e.g. Bank, Broker, Employer">
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="asset-note">Notes / Details</label>
+              <textarea id="asset-note" class="form-textarea" rows="2" placeholder="Optional notes..."></textarea>
+            </div>
+          </div>
+
+          <!-- Dedicated Investment Portfolio Holding Fields (Shown when Category is Investment Portfolio Holding) -->
+          <div id="group-investment-holding-fields" class="hidden">
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="asset-holding-portfolio-type">Portfolio / Broker</label>
+                <select id="asset-holding-portfolio-type" class="form-select" style="width: 100%;">
+                  <option value="Brokerage">Brokerage</option>
+                  <option value="__new__">+ Add new portfolio...</option>
+                </select>
+                <input type="text" id="asset-holding-new-portfolio" class="form-input hidden" style="margin-top: 0.45rem;" placeholder="Enter portfolio name (e.g. Brokerage, Retirement, ETFs)" autocomplete="off">
+              </div>
+              <div class="form-group col-6">
+                <label for="asset-holding-account">Portfolio Account</label>
+                <select id="asset-holding-account" class="form-select" style="width: 100%;">
+                  <option value="main">Main Portfolio</option>
+                  <option value="__new__">+ Add new account...</option>
+                </select>
+                <input type="text" id="asset-holding-new-account" class="form-input hidden" style="margin-top: 0.45rem;" placeholder="Enter new account name (e.g. Retirement, Kids)" autocomplete="off">
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group col-4">
+                <label for="asset-holding-symbol">Ticker Symbol</label>
+                <input type="text" id="asset-holding-symbol" class="form-input" autocomplete="off" placeholder="e.g. VT, VTI, AAPL">
+              </div>
+              <div class="form-group col-8">
+                <label for="asset-holding-name">Security Name</label>
+                <input type="text" id="asset-holding-name" class="form-input" autocomplete="off" placeholder="e.g. Vanguard FTSE All-World UCITS ETF">
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="asset-holding-shares">Shares / Position</label>
+                <input type="number" id="asset-holding-shares" step="0.0001" min="0" class="form-input" placeholder="0.0000">
+              </div>
+              <div class="form-group col-6">
+                <label for="asset-holding-last-price">Last Price</label>
+                <input type="number" id="asset-holding-last-price" step="0.01" min="0" class="form-input" placeholder="0.00">
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-group col-6">
+                <label for="asset-holding-price-currency">Price Currency</label>
+                <select id="asset-holding-price-currency" class="form-select" style="width: 100%;">
+                  <option value="EUR">EUR</option>
+                  <option value="USD">USD</option>
+                  <option value="__other__">+ Add another currency...</option>
+                </select>
+                <input type="text" id="asset-holding-price-currency-other" class="form-input hidden" style="margin-top: 0.45rem;" placeholder="Enter currency (e.g. GBP, GBp, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="5" autocomplete="off">
+                <datalist id="pfd-all-currencies-datalist">
+                  <option value="EUR">EUR — Euro</option>
+                  <option value="USD">USD — US Dollar</option>
+                  <option value="GBP">GBP — British Pound</option>
+                  <option value="GBp">GBp — Pence Sterling</option>
+                  <option value="CZK">CZK — Czech Koruna</option>
+                  <option value="CHF">CHF — Swiss Franc</option>
+                  <option value="PLN">PLN — Polish Zloty</option>
+                  <option value="SEK">SEK — Swedish Krona</option>
+                  <option value="NOK">NOK — Norwegian Krone</option>
+                  <option value="DKK">DKK — Danish Krone</option>
+                  <option value="CAD">CAD — Canadian Dollar</option>
+                  <option value="AUD">AUD — Australian Dollar</option>
+                  <option value="JPY">JPY — Japanese Yen</option>
+                </datalist>
+              </div>
+              <div class="form-group col-6">
+                <label for="asset-holding-cost-basis">Total Cost Basis (Native)</label>
+                <input type="number" id="asset-holding-cost-basis" step="0.01" min="0" class="form-input" placeholder="Optional cost basis">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-asset-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-asset" class="btn btn-primary">Save Asset</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 5: ADD / EDIT PORTFOLIO & RSU HOLDING MODAL
+       ======================================================== -->
+  <div id="modal-holding" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-holding-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-holding-title">Add Portfolio Holding</h3>
+        <button type="button" id="btn-close-holding-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-holding">
+        <div class="modal-body">
+          <input type="hidden" id="holding-id">
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="holding-account">Portfolio Account</label>
+              <select id="holding-account" class="form-select" style="width: 100%;">
+                <option value="main">Main Portfolio</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="holding-symbol">Ticker Symbol</label>
+              <input type="text" id="holding-symbol" class="form-input" required style="text-transform: uppercase;" autocomplete="off" placeholder="e.g. VT, VTI, AAPL">
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="holding-name">Security Name</label>
+            <input type="text" id="holding-name" class="form-input" required placeholder="e.g. Vanguard FTSE All-World UCITS ETF">
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="holding-shares">Shares / Position</label>
+              <input type="number" id="holding-shares" step="0.0001" min="0" class="form-input" required placeholder="0.0000">
+            </div>
+            <div class="form-group col-6">
+              <label for="holding-last-price">Last Price</label>
+              <input type="number" id="holding-last-price" step="0.01" min="0" class="form-input" required placeholder="0.00">
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="holding-price-currency">Price Currency</label>
+              <select id="holding-price-currency" class="form-select" style="width: 100%;">
+                <option value="EUR">EUR</option>
+                <option value="GBp">GBp (Pence Sterling)</option>
+                <option value="GBP">GBP (Pounds)</option>
+                <option value="USD">USD</option>
+                <option value="CZK">CZK</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="holding-cost-basis">Total Cost Basis (Native)</label>
+              <input type="number" id="holding-cost-basis" step="0.01" min="0" class="form-input" placeholder="Optional cost basis">
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-holding-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-holding" class="btn btn-primary">Save Holding</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 6: DAILY EXCHANGE RATES MODAL
+       ======================================================== -->
+  <div id="modal-fx" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-fx-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h3 id="modal-fx-title">Exchange Rates (FX Reference)</h3>
+        <button type="button" id="btn-close-fx-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-fx">
+        <div class="modal-body">
+          <p class="text-secondary" style="font-size: 0.85rem; margin-bottom: 0.75rem;">
+            Rates are updated daily from the Frankfurter API or can be manually adjusted below.
+            <br>
+            <strong id="fx-last-updated">Last updated: Default</strong>
+          </p>
+
+          <div class="form-group">
+            <label for="fx-input-eur">EUR Exchange Rate (per 1 EUR in base units)</label>
+            <input type="number" id="fx-input-eur" step="0.0001" min="0.01" class="form-input" required>
+          </div>
+
+          <div class="form-group">
+            <label for="fx-input-usd">USD Exchange Rate (per 1 USD in base units)</label>
+            <input type="number" id="fx-input-usd" step="0.0001" min="0.01" class="form-input" required>
+          </div>
+
+          <div class="form-group">
+            <label for="fx-input-gbp">GBP Exchange Rate (per 1 GBP in base units)</label>
+            <input type="number" id="fx-input-gbp" step="0.0001" min="0.01" class="form-input" required>
+          </div>
+
+          <div style="display: flex; gap: 0.5rem; margin-top: 0.75rem;">
+            <button type="button" id="btn-refresh-fx" class="btn btn-sm btn-secondary" style="flex: 1;">
+              Refresh Live Rates
+            </button>
+            <button type="button" id="btn-reset-fx" class="btn btn-sm btn-ghost" style="flex: 1;">
+              Reset Defaults
+            </button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-fx-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-fx" class="btn btn-primary">Save Rates</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 7: INVESTMENT TRANSFER TICKER & STOCK PRICE MODAL
+       ======================================================== -->
+  <div id="modal-investment-ticker" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-investment-ticker-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="modal-investment-ticker-title">📈 Investment Purchase Details</h3>
+        <button type="button" id="btn-close-inv-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-investment-ticker">
+        <div class="modal-body">
+          <input type="hidden" id="inv-tx-id">
+
+          <div class="investment-tx-card" id="inv-tx-summary">
+            <div class="inv-tx-account-badge" id="inv-tx-account-name">Investment Account</div>
+            <div class="inv-tx-details">
+              <span id="inv-tx-date" class="tabular-nums"></span> &bull; 
+              <span id="inv-tx-merchant"></span> &bull; 
+              <strong id="inv-tx-amount" class="tabular-nums"></strong>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="inv-ticker-input">Ticker Symbol <span class="text-danger">*</span></label>
+              <input type="text" id="inv-ticker-input" class="form-input" required autocomplete="off" style="text-transform: uppercase;" placeholder="e.g. VT, VTI, IWDA" list="inv-ticker-datalist">
+              <datalist id="inv-ticker-datalist"></datalist>
+            </div>
+            <div class="form-group col-6">
+              <label for="inv-stock-price-input">Stock Price at Purchase <span class="text-danger">*</span></label>
+              <input type="number" id="inv-stock-price-input" step="0.0001" min="0" class="form-input" required placeholder="0.00">
+            </div>
+          </div>
+
+          <!-- List of previously selected tickers for repeated transfers -->
+          <div class="previous-tickers-wrapper" id="inv-modal-previous-tickers-box">
+            <span class="tickers-list-label">Previously selected tickers:</span>
+            <div class="ticker-chips-list" id="inv-modal-ticker-chips">
+              <!-- Dynamically populated with chips -->
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-inv-modal" class="btn btn-secondary">Cancel</button>
+          <button type="button" id="btn-clear-inv-ticker" class="btn btn-outline-danger hidden">Remove Details</button>
+          <button type="submit" id="btn-save-inv-ticker" class="btn btn-primary">Save Ticker &amp; Price</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL: POST-UPLOAD & ON-DEMAND ADVISOR INSIGHTS
+       Triggered automatically on CSV import or via #btn-advisor-open-modal
+       ======================================================== -->
+  <div id="modal-advisor-insights" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-advisor-insights-title">
+    <div class="modal-dialog modal-dialog-advisor">
+      <!-- Modal Header -->
+      <div class="modal-header advisor-modal-header">
+        <div class="advisor-modal-title-group">
+          <div class="advisor-modal-icon-badge">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon>
+            </svg>
+          </div>
+          <div>
+            <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+              <h3 id="modal-advisor-insights-title">AI Financial &amp; Investment Advisor</h3>
+              <span id="advisor-modal-currency-badge" class="advisor-badge-pill">EUR</span>
+              <span id="advisor-modal-period-badge" class="advisor-badge-pill advisor-badge-neutral">Current Period</span>
+              <span id="advisor-modal-eval-date" style="display: none;">Current Period</span>
+            </div>
+            <p class="advisor-modal-subtitle">
+              Automated post-upload diagnostics: category spending spikes, convenience leaks, quantified savings &amp; ETF portfolio optimization
+            </p>
+          </div>
+        </div>
+        <button type="button" id="btn-close-advisor-insights" class="btn-close-modal" aria-label="Close advisor dialog">&times;</button>
+      </div>
+
+      <!-- Modal Body (Scrollable Multi-Section Container) -->
+      <div class="modal-body advisor-modal-body">
+
+        <!-- =====================================================
+             SECTION A: SPENDING DIAGNOSTICS & ANOMALY ALERTS
+             ===================================================== -->
+        <section class="advisor-section" id="advisor-section-spending" aria-labelledby="heading-advisor-sec-a">
+          <div class="advisor-section-header">
+            <div class="advisor-section-title-wrap">
+              <span class="advisor-section-step">A</span>
+              <div>
+                <h4 id="heading-advisor-sec-a" class="advisor-section-title">Spending Diagnostics &amp; Anomaly Alerts</h4>
+                <p class="advisor-section-desc">Comparison against rolling 3-6 month category baselines and merchant outflow concentrations</p>
+              </div>
+            </div>
+            <span id="advisor-spending-badge" class="badge-mini text-warning">Spikes &amp; Leaks Detected</span>
+          </div>
+
+          <div class="advisor-cards-stack">
+            <!-- 1. Category Spikes Subcontainer -->
+            <div class="advisor-box">
+              <h5 class="advisor-box-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-danger">
+                  <polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline>
+                  <polyline points="17 6 23 6 23 12"></polyline>
+                </svg>
+                Category Outflow Spikes vs Rolling Historical Baseline (&ge;1.25x rolling baseline)
+              </h5>
+              <div id="advisor-modal-spikes-container" class="advisor-items-grid">
+                <!-- Dynamically populated with .advisor-spike-card or empty state -->
+              </div>
+              <div id="advisor-modal-spikes-list" style="display: none;"></div>
+            </div>
+
+            <!-- 2. High Concentration Merchants Subcontainer -->
+            <div class="advisor-box">
+              <h5 class="advisor-box-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-warning">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="12" y1="8" x2="12" y2="12"></line>
+                  <line x1="12" y1="16" x2="12.01" y2="16"></line>
+                </svg>
+                High Merchant Concentration &amp; Convenience Overhead (&ge;35% category spend)
+              </h5>
+              <div id="advisor-modal-merchants-container" class="advisor-items-grid">
+                <!-- Dynamically populated with .advisor-merchant-card -->
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =====================================================
+             SECTION B: QUANTIFIED SAVINGS OPPORTUNITIES
+             ===================================================== -->
+        <section class="advisor-section" id="advisor-section-savings" aria-labelledby="heading-advisor-sec-b">
+          <div class="advisor-section-header">
+            <div class="advisor-section-title-wrap">
+              <span class="advisor-section-step">B</span>
+              <div>
+                <h4 id="heading-advisor-sec-b" class="advisor-section-title">Quantified Savings Opportunities</h4>
+                <p class="advisor-section-desc">Prioritized recommendations ranked by annual net savings descending across 6 financial models</p>
+              </div>
+            </div>
+            <div class="advisor-total-savings-pill">
+              <span class="text-muted" style="font-size: 0.75rem;">Total Identified:</span>
+              <strong id="advisor-modal-total-savings-val" class="tabular-nums text-success">+0 EUR / yr</strong>
+              <strong id="advisor-modal-total-savings" class="tabular-nums text-success" style="display: none;">+0 EUR / yr</strong>
+            </div>
+          </div>
+
+          <div id="advisor-modal-savings-container" class="advisor-savings-stack">
+            <!-- Dynamically populated with .advisor-rec-card ranked strictly by annualSavingsCZK descending -->
+          </div>
+        </section>
+
+        <!-- =====================================================
+             SECTION C: INVESTMENT & ETF RECOMMENDATIONS
+             ===================================================== -->
+        <section class="advisor-section" id="advisor-section-investments" aria-labelledby="heading-advisor-sec-c">
+          <div class="advisor-section-header">
+            <div class="advisor-section-title-wrap">
+              <span class="advisor-section-step">C</span>
+              <div>
+                <h4 id="heading-advisor-sec-c" class="advisor-section-title">Investment Habits &amp; ETF Optimization</h4>
+                <p id="desc-advisor-sec-c" class="advisor-section-desc">Tax-advantaged retirement rules &amp; low-cost UCITS ETF alternatives</p>
+              </div>
+            </div>
+            <span class="card-badge" style="background: rgba(192, 132, 252, 0.15); color: var(--purple); border-color: rgba(192, 132, 252, 0.3);">
+              Tax &amp; Cost Arbitrage
+            </span>
+          </div>
+
+          <!-- Container also accessible via #advisor-modal-investments-container -->
+          <div id="advisor-modal-investments-container" class="advisor-investments-grid">
+            <!-- Sub-panel 1: Country-Specific Tax-Advantaged Retirement Status -->
+            <div class="advisor-box hidden" id="advisor-modal-retirement-panel">
+              <h5 class="advisor-box-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-primary">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                </svg>
+                <span id="advisor-modal-retirement-title">Tax-Advantaged Retirement &amp; Pension Status</span>
+              </h5>
+              <div id="advisor-retirement-content">
+                <!-- Dynamically populated with retirement utilization and tax benefits -->
+              </div>
+            </div>
+
+            <!-- Sub-panel 2: Better ETF Alternatives & Switching -->
+            <div class="advisor-box" id="advisor-modal-etf-panel">
+              <h5 class="advisor-box-title">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-success">
+                  <line x1="12" y1="1" x2="12" y2="23"></line>
+                  <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+                </svg>
+                Low-Cost ETF Alternatives &amp; Tax-Efficient Transition Strategy
+              </h5>
+              <div id="advisor-etf-content">
+                <!-- Dynamically populated with high-fee fund vs low-cost ETF comparisons -->
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =====================================================
+             SECTION D: RECURRING ITEM PURCHASE & PROVIDER ALTERNATIVES
+             ===================================================== -->
+        <section class="advisor-section" id="advisor-section-alternatives" aria-labelledby="heading-advisor-sec-d">
+          <div class="advisor-section-header">
+            <div class="advisor-section-title-wrap">
+              <span class="advisor-section-step">D</span>
+              <div>
+                <h4 id="heading-advisor-sec-d" class="advisor-section-title">Recurring Item Purchase &amp; Provider Alternatives</h4>
+                <p class="advisor-section-desc">Cheaper providers, family/extra-member bundles &amp; annual billing options for your active recurring items</p>
+              </div>
+            </div>
+            <div class="advisor-total-savings-pill">
+              <span class="text-muted" style="font-size: 0.75rem;">Provider Switch Potential:</span>
+              <strong id="advisor-modal-alt-savings-val" class="tabular-nums text-success">+0 EUR / yr</strong>
+            </div>
+          </div>
+
+          <div id="advisor-modal-alternatives-container" class="advisor-savings-stack">
+            <!-- Dynamically populated with recurring item provider alternatives -->
+          </div>
+        </section>
+
+        <!-- =====================================================
+             SECTION E: AGENT LEARNING & USER FEEDBACK MEMORY
+             ===================================================== -->
+        <section class="advisor-section" id="advisor-section-feedback" aria-labelledby="heading-advisor-sec-e">
+          <div class="advisor-section-header">
+            <div class="advisor-section-title-wrap">
+              <span class="advisor-section-step">E</span>
+              <div>
+                <h4 id="heading-advisor-sec-e" class="advisor-section-title">Agent Learning &amp; Feedback Memory</h4>
+                <p class="advisor-section-desc">Preferences learned from your rejected recommendations (category tolerances, preferred ETFs &amp; accepted providers)</p>
+              </div>
+            </div>
+            <button type="button" id="btn-advisor-clear-feedback" class="btn btn-xs btn-secondary hidden" title="Clear all rejected recommendations and learned rules">
+              Reset Learned Rules
+            </button>
+          </div>
+
+          <div id="advisor-modal-feedback-container" class="advisor-savings-stack">
+            <!-- Dynamically populated with learned preferences and rejected items with Undo/Restore buttons -->
+          </div>
+        </section>
+
+      </div>
+
+      <!-- Modal Footer -->
+      <div class="modal-footer advisor-modal-footer">
+        <div class="advisor-footer-note">
+          <span class="advisor-status-dot"></span>
+          <span>In-Browser Advisor Agent &bull; Offline Resilient &bull; Zero Cloud Upload</span>
+        </div>
+        <div class="advisor-footer-btns">
+          <button type="button" id="btn-advisor-modal-reevaluate" class="btn btn-secondary btn-sm" title="Re-evaluate analysis">
+            Re-evaluate
+          </button>
+          <button type="button" id="btn-advisor-apply-budget" class="btn btn-secondary" title="Review recurring budget items in view">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path>
+              <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path>
+            </svg>
+            Review Budget
+          </button>
+          <button type="button" id="btn-advisor-view-details" class="btn btn-secondary" title="Switch to Transactions tab">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="8" y1="6" x2="21" y2="6"></line>
+              <line x1="8" y1="12" x2="21" y2="12"></line>
+              <line x1="8" y1="18" x2="21" y2="18"></line>
+              <line x1="3" y1="6" x2="3.01" y2="6"></line>
+              <line x1="3" y1="12" x2="3.01" y2="12"></line>
+              <line x1="3" y1="18" x2="3.01" y2="18"></line>
+            </svg>
+            View Transactions
+          </button>
+          <button type="button" id="btn-advisor-modal-close" class="btn btn-primary" title="Close insights modal">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 8: ADD / EDIT FAMILY MEMBER CONTRIBUTION MODAL
+       ======================================================== -->
+  <div id="modal-family-contrib" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-family-contrib-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h3 id="modal-family-contrib-title">Add Family Member Contribution</h3>
+        <button type="button" id="btn-close-family-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="form-family-contrib">
+        <div class="modal-body">
+          <input type="hidden" id="family-contrib-id">
+
+          <div class="form-group">
+            <label for="family-contrib-name">Family Member Name</label>
+            <input type="text" id="family-contrib-name" class="form-input" required autocomplete="off" placeholder="e.g. Partner, Spouse, Alex">
+          </div>
+
+          <div class="form-group">
+            <label for="family-contrib-amount">Net Monthly Contribution (<span id="family-contrib-curr-label">EUR</span>)</label>
+            <input type="number" id="family-contrib-amount" step="0.01" min="0" class="form-input" required placeholder="0.00">
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label" for="family-contrib-active">
+              <input type="checkbox" id="family-contrib-active" checked>
+              <span>Include in monthly cashflow calculations</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-family-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" id="btn-save-family-contrib" class="btn btn-primary">Save Contribution</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 9: MAIN & SECONDARY CURRENCY SELECTION WIZARD
+       ======================================================== -->
+  <div id="modal-currency-wizard" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-currency-wizard-title">
+    <div class="modal-dialog modal-dialog-currency-wizard">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-currency-wizard-title">Main &amp; Secondary Currency Wizard</h3>
+          <p class="text-muted" style="font-size: 0.78rem; margin-top: 0.15rem;">Select your primary and secondary display currencies. Sums recalculate automatically using daily exchange rates.</p>
+        </div>
+        <button type="button" id="btn-close-currency-wizard" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+
+      <!-- Step 1: Currency Selection -->
+      <div id="currency-wizard-step-select" class="modal-body">
+        <div class="currency-wizard-summary">
+          <div class="cw-selected-slot">
+            <span class="cw-slot-label">Main Currency</span>
+            <strong id="cw-preview-main" class="cw-slot-value">EUR</strong>
+          </div>
+          <button type="button" id="btn-cw-swap" class="btn btn-xs btn-ghost" title="Swap Main and Secondary currencies">⇄ Swap</button>
+          <div class="cw-selected-slot">
+            <span class="cw-slot-label">Secondary Currency</span>
+            <strong id="cw-preview-secondary" class="cw-slot-value">USD</strong>
+          </div>
+          <div class="cw-fx-status">
+            <span id="cw-fx-updated" class="text-muted" style="font-size: 0.74rem;">Daily rates synced</span>
+            <button type="button" id="btn-cw-refresh-rates" class="btn btn-xs btn-secondary" title="Refresh daily exchange rates now">↻ Refresh Rates</button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 0.75rem;">
+          <input type="text" id="cw-search-input" class="form-input" placeholder="Search currency by code or name (e.g. USD, EUR, GBP, CHF, JPY)..." autocomplete="off">
+        </div>
+
+        <div id="cw-currency-grid" class="cw-currency-grid" role="group" aria-label="Major World Currencies">
+          <!-- Dynamically populated with all major world currencies -->
+        </div>
+      </div>
+
+      <!-- Step 2: Majority Import Currency Mismatch Warning (shown only when neither matches imports) -->
+      <div id="currency-wizard-step-warning" class="modal-body hidden">
+        <div class="cw-warning-box" role="alert">
+          <div class="cw-warning-icon">⚠️</div>
+          <div>
+            <h4 style="margin: 0 0 0.4rem 0; color: #fbbf24;">Import Currency Mismatch Warning</h4>
+            <p id="cw-warning-text" style="margin: 0 0 0.65rem 0; font-size: 0.88rem; line-height: 1.5; color: var(--text-primary);"></p>
+            <p style="margin: 0; font-size: 0.82rem; color: var(--text-secondary);">
+              All dashboard balances, cashflow metrics, and charts will be recalculated using daily exchange rates. You can go back to include your majority import currency, or confirm to use your chosen currencies anyway.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" id="cw-footer-select">
+        <button type="button" id="btn-cancel-currency-wizard" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="btn-apply-currency-wizard" class="btn btn-primary">Apply Currencies</button>
+      </div>
+
+      <div class="modal-footer hidden" id="cw-footer-warning">
+        <button type="button" id="btn-cw-warning-back" class="btn btn-secondary">&larr; Go Back &amp; Change</button>
+        <button type="button" id="btn-cw-warning-confirm" class="btn btn-primary">Confirm &amp; Use Anyway</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 10: FIRST-RUN SETUP WIZARD
+       ======================================================== -->
+  <div id="modal-first-run-wizard" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="frw-modal-title">
+    <div class="modal-dialog" style="max-width: 600px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="frw-modal-title" style="margin: 0;">Welcome to Personal Finance Dashboard</h3>
+          <p class="text-muted" style="margin: 0.2rem 0 0 0; font-size: 0.82rem;">100% private &amp; offline — all data stays in your browser.</p>
+        </div>
+        <button type="button" id="btn-close-frw-modal" class="btn-close-modal" aria-label="Close setup wizard">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Step Indicator -->
+        <div id="frw-step-indicator" style="display: flex; gap: 0.45rem; margin-bottom: 1.25rem;">
+          <div class="frw-step-pill" data-frw-pill="1" style="flex: 1; padding: 0.45rem 0.5rem; border-radius: 8px; font-size: 0.75rem; font-weight: 600; text-align: center; background: var(--md-sys-color-primary-container); color: var(--md-sys-color-on-primary-container); border: 1px solid var(--md-sys-color-primary);">1. Preferences</div>
+          <div class="frw-step-pill" data-frw-pill="2" style="flex: 1; padding: 0.45rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; text-align: center; background: var(--bg-surface-elevated); color: var(--text-muted); border: 1px solid var(--border-color);">2. Upload CSV</div>
+          <div class="frw-step-pill" data-frw-pill="3" style="flex: 1; padding: 0.45rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; text-align: center; background: var(--bg-surface-elevated); color: var(--text-muted); border: 1px solid var(--border-color);">3. Budget</div>
+          <div class="frw-step-pill" data-frw-pill="4" style="flex: 1; padding: 0.45rem 0.5rem; border-radius: 6px; font-size: 0.75rem; font-weight: 600; text-align: center; background: var(--bg-surface-elevated); color: var(--text-muted); border: 1px solid var(--border-color);">4. Balances</div>
+        </div>
+
+        <!-- Step 1: Currency, Country & Theme -->
+        <div id="frw-step-1" class="frw-step-pane">
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="frw-main-currency">Primary Currency</label>
+              <select id="frw-main-currency" class="form-select" style="width: 100%;">
+                <option value="EUR" selected>EUR — Euro</option>
+                <option value="USD">USD — US Dollar</option>
+                <option value="CZK">CZK — Czech Koruna</option>
+                <option value="GBP">GBP — British Pound</option>
+                <option value="CHF">CHF — Swiss Franc</option>
+                <option value="PLN">PLN — Polish Zloty</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="frw-sec-currency">Secondary Currency</label>
+              <select id="frw-sec-currency" class="form-select" style="width: 100%;">
+                <option value="USD" selected>USD — US Dollar</option>
+                <option value="EUR">EUR — Euro</option>
+                <option value="CZK">CZK — Czech Koruna</option>
+                <option value="GBP">GBP — British Pound</option>
+                <option value="CHF">CHF — Swiss Franc</option>
+                <option value="PLN">PLN — Polish Zloty</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="frw-tax-residence-search">Tax Residence</label>
+              <div class="country-combobox country-combobox-full" id="frw-tax-residence-combobox">
+                <input type="text" id="frw-tax-residence-search" class="form-input country-combobox-input" placeholder="Search country..." autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="frw-tax-residence-menu">
+                <input type="hidden" id="frw-tax-residence" value="GLOBAL">
+                <div id="frw-tax-residence-menu" class="country-combobox-menu hidden" role="listbox"></div>
+              </div>
+            </div>
+            <div class="form-group col-6">
+              <label for="frw-theme">Appearance</label>
+              <select id="frw-theme" class="form-select" style="width: 100%;">
+                <option value="dark" selected>Dark Theme</option>
+                <option value="light">Light Theme</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 2: First Transaction Upload (Optional) -->
+        <div id="frw-step-2" class="frw-step-pane hidden">
+          <p class="text-muted" style="font-size: 0.84rem; margin-top: 0;">Upload your first bank statement or brokerage CSV to populate transactions &amp; holdings right away (optional — you can also upload later).</p>
+          <div id="frw-csv-drop-zone" class="csv-drop-zone" style="padding: 1.4rem 1rem; text-align: center; cursor: pointer; border: 2px dashed var(--border-color); border-radius: 10px; background: var(--bg-surface-elevated);">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="margin-bottom: 0.5rem; color: var(--md-sys-color-primary);">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <div style="font-weight: 600; font-size: 0.9rem; margin-bottom: 0.25rem;">Drop CSV file(s) here or click to browse</div>
+            <div class="text-muted" style="font-size: 0.78rem;">Supports bank statements &amp; investment portfolio CSVs. Processed 100% locally.</div>
+            <input type="file" id="frw-csv-file-input" accept=".csv,text/csv" multiple class="hidden">
+          </div>
+          <div id="frw-csv-status" class="hidden" style="margin-top: 0.75rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: rgba(16,185,129,0.12); border: 1px solid rgba(16,185,129,0.35); color: #10b981; font-size: 0.82rem; font-weight: 500;"></div>
+        </div>
+
+        <!-- Step 3: Monthly Income & Core Commitments -->
+        <div id="frw-step-3" class="frw-step-pane hidden">
+          <p class="text-muted" style="font-size: 0.84rem; margin-top: 0;">All fields are optional — leave blank to add them later or let imported transactions calculate them.</p>
+          <div class="form-group">
+            <label for="frw-income">Monthly Net Take-Home Income (<span class="frw-curr-label">EUR</span>)</label>
+            <input type="number" id="frw-income" class="form-input" min="0" step="any" placeholder="e.g. 4000">
+          </div>
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="frw-housing">Monthly Rent / Mortgage (<span class="frw-curr-label">EUR</span>)</label>
+              <input type="number" id="frw-housing" class="form-input" min="0" step="any" placeholder="e.g. 1200">
+            </div>
+            <div class="form-group col-6">
+              <label for="frw-investing">Monthly Investment Target (<span class="frw-curr-label">EUR</span>)</label>
+              <input type="number" id="frw-investing" class="form-input" min="0" step="any" placeholder="e.g. 600">
+            </div>
+          </div>
+        </div>
+
+        <!-- Step 4: Starting Balances -->
+        <div id="frw-step-4" class="frw-step-pane hidden">
+          <p class="text-muted" style="font-size: 0.84rem; margin-top: 0;">Add rough starting balances to see your Net Worth right away (optional).</p>
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="frw-savings">Cash &amp; Savings Balance (<span class="frw-curr-label">EUR</span>)</label>
+              <input type="number" id="frw-savings" class="form-input" min="0" step="any" placeholder="e.g. 12000">
+            </div>
+            <div class="form-group col-6">
+              <label for="frw-investments">Investment Portfolio Value (<span class="frw-curr-label">EUR</span>)</label>
+              <input type="number" id="frw-investments" class="form-input" min="0" step="any" placeholder="e.g. 25000">
+            </div>
+          </div>
+          <div style="margin-top: 0.75rem; padding: 0.75rem; border-radius: 8px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); font-size: 0.82rem; color: var(--text-secondary);">
+            <strong>Tip:</strong> You can upload more bank or brokerage CSVs anytime via the <em>Data Import</em> card, or use <em>Export JSON</em> / <em>Import JSON</em> in the header to back up or restore an existing dashboard.
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer" style="justify-content: space-between;">
+        <button type="button" id="btn-frw-skip" class="btn btn-ghost">Skip Setup</button>
+        <div style="display: flex; gap: 0.5rem;">
+          <button type="button" id="btn-frw-back" class="btn btn-secondary hidden">&larr; Back</button>
+          <button type="button" id="btn-frw-next" class="btn btn-primary">Next &rarr;</button>
+          <button type="button" id="btn-frw-finish" class="btn btn-primary hidden">Finish Setup</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Scripts (100% offline, classic script tags loaded into window.PFD) -->
+  <script src="js/seed-data.js"></script>
+  <script src="js/storage.js"></script>
+  <script src="js/parser.js"></script>
+  <script src="js/models.js"></script>
+  <script src="js/recurring.js"></script>
+  <script src="js/assets.js"></script>
+  <script src="js/projections.js"></script>
+  <script src="js/habits.js"></script>
+  <script src="js/charts.js"></script>
+  <script src="js/advisor.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
