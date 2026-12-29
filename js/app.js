@@ -24,6 +24,50 @@
   // Ensure window.PFD namespace exists
   global.PFD = global.PFD || {};
 
+  // Current dashboard version (keep in sync with GitHub release tag) & repository for update checks
+  const APP_VERSION = 'v0.1.0-beta.8';
+  const GITHUB_REPO = 'matejduricek/personal-finance-dashboard';
+  const VERSION_CACHE_KEY = 'pfd_version_check_cache';
+  const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+  global.PFD.APP_VERSION = APP_VERSION;
+  global.PFD.GITHUB_REPO = GITHUB_REPO;
+
+  /**
+   * Compare two SemVer strings (including pre-release tags like v0.1.0-beta.7 vs v0.1.0-beta.10 vs v0.1.0).
+   * Returns 1 if a > b, -1 if a < b, 0 if equal.
+   */
+  function compareVersions(a, b) {
+    const parse = (raw) => {
+      const clean = String(raw || '').trim().replace(/^v/i, '');
+      const [corePart, prePart = ''] = clean.split('-', 2);
+      const core = corePart.split('.').map(n => parseInt(n, 10) || 0);
+      while (core.length < 3) core.push(0);
+      const pre = prePart ? prePart.split('.').map(seg => (/^\d+$/.test(seg) ? parseInt(seg, 10) : seg.toLowerCase())) : [];
+      return { core, pre };
+    };
+    const va = parse(a);
+    const vb = parse(b);
+    for (let i = 0; i < 3; i++) {
+      if (va.core[i] !== vb.core[i]) return va.core[i] > vb.core[i] ? 1 : -1;
+    }
+    // Stable release (no pre-release) is newer than a pre-release of the same core version
+    if (va.pre.length === 0 && vb.pre.length === 0) return 0;
+    if (va.pre.length === 0) return 1;
+    if (vb.pre.length === 0) return -1;
+    const len = Math.max(va.pre.length, vb.pre.length);
+    for (let i = 0; i < len; i++) {
+      if (va.pre[i] === undefined) return -1;
+      if (vb.pre[i] === undefined) return 1;
+      const sa = va.pre[i];
+      const sb = vb.pre[i];
+      if (sa === sb) continue;
+      if (typeof sa === 'number' && typeof sb === 'number') return sa > sb ? 1 : -1;
+      return String(sa).localeCompare(String(sb)) > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+  global.PFD.compareVersions = compareVersions;
+
   const DEFAULT_CATEGORIES = [
     'Deposit',
     'Dining & Cafes',
@@ -250,12 +294,145 @@
       }
       this.handleHashRoute();
 
-      // 5. Check daily FX rates and daily portfolio valuations across all holdings (non-blocking, guarded for file:// and offline)
+      // 5. Check daily FX rates, portfolio valuations, and GitHub release version (non-blocking, guarded for offline)
       this.checkDailyRates(false);
       this.checkDailyPortfolioValuations(false);
+      this.initVersionChecker();
 
       // 6. First-Run Setup Wizard (auto-opens on fresh empty state; re-openable from header)
       this.initFirstRunWizard();
+    },
+
+    /**
+     * Render current dashboard version under the logo and check GitHub for newer releases/tags.
+     */
+    initVersionChecker() {
+      const versionEl = document.getElementById('app-version-label');
+      if (versionEl) {
+        versionEl.textContent = APP_VERSION;
+        versionEl.title = `Current version ${APP_VERSION} — Click to check GitHub for updates`;
+        versionEl.addEventListener('click', () => {
+          this.checkForUpdates(true);
+        });
+      }
+      this.checkForUpdates(false);
+    },
+
+    /**
+     * Query GitHub Releases (including pre-releases) and fall back to Tags to see if a newer version exists.
+     * Results are cached in localStorage for 6 hours unless forceRefresh is true.
+     * @param {boolean} [forceRefresh=false]
+     */
+    async checkForUpdates(forceRefresh = false) {
+      const versionEl = document.getElementById('app-version-label');
+      const badgeEl = document.getElementById('app-update-badge');
+      const defaultReleasesUrl = `https://github.com/${GITHUB_REPO}/releases`;
+
+      const applyResult = (latestTag, releaseUrl, showToastOnManual = false) => {
+        if (!latestTag) return;
+        const hasUpdate = compareVersions(latestTag, APP_VERSION) > 0;
+        if (badgeEl) {
+          if (hasUpdate) {
+            badgeEl.textContent = `Update Available (${latestTag})`;
+            badgeEl.href = releaseUrl || `${defaultReleasesUrl}/tag/${encodeURIComponent(latestTag)}`;
+            badgeEl.title = `New version ${latestTag} is available on GitHub (current: ${APP_VERSION})`;
+            badgeEl.classList.remove('hidden');
+          } else {
+            badgeEl.classList.add('hidden');
+          }
+        }
+        if (versionEl) {
+          versionEl.title = hasUpdate
+            ? `Current version ${APP_VERSION} · Latest on GitHub: ${latestTag} — Click to re-check`
+            : `Up to date (${APP_VERSION}) — Click to re-check GitHub`;
+        }
+        if (showToastOnManual) {
+          if (hasUpdate) {
+            this.showToast(`Update available on GitHub: ${latestTag} (you are on ${APP_VERSION}).`, 'info', 6000);
+          } else {
+            this.showToast(`You are on the latest version (${APP_VERSION}).`, 'success', 3500);
+          }
+        }
+      };
+
+      // Use cached check when within TTL unless user manually clicked to refresh
+      if (!forceRefresh) {
+        try {
+          const rawCache = localStorage.getItem(VERSION_CACHE_KEY);
+          if (rawCache) {
+            const cached = JSON.parse(rawCache);
+            if (cached && cached.latestTag && (Date.now() - Number(cached.checkedAt || 0)) < VERSION_CACHE_TTL_MS) {
+              applyResult(cached.latestTag, cached.releaseUrl, false);
+              return;
+            }
+          }
+        } catch (_) {}
+      }
+
+      if (typeof fetch !== 'function') return;
+
+      try {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timerId = controller ? setTimeout(() => controller.abort(), 5000) : null;
+        const fetchOpts = {
+          headers: { Accept: 'application/vnd.github+json' },
+          signal: controller ? controller.signal : undefined
+        };
+
+        let latestTag = null;
+        let releaseUrl = defaultReleasesUrl;
+
+        // 1. Check Releases (includes pre-releases like v0.1.0-beta.X)
+        const relResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`, fetchOpts);
+        if (relResp && relResp.ok) {
+          const releases = await relResp.json();
+          if (Array.isArray(releases)) {
+            const published = releases.filter(r => r && !r.draft && r.tag_name);
+            for (const rel of published) {
+              if (!latestTag || compareVersions(rel.tag_name, latestTag) > 0) {
+                latestTag = rel.tag_name;
+                releaseUrl = rel.html_url || `${defaultReleasesUrl}/tag/${encodeURIComponent(rel.tag_name)}`;
+              }
+            }
+          }
+        }
+
+        // 2. Fallback to Git Tags if no published releases were returned
+        if (!latestTag) {
+          const tagResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/tags?per_page=10`, fetchOpts);
+          if (tagResp && tagResp.ok) {
+            const tags = await tagResp.json();
+            if (Array.isArray(tags)) {
+              for (const t of tags) {
+                if (t && t.name && (!latestTag || compareVersions(t.name, latestTag) > 0)) {
+                  latestTag = t.name;
+                  releaseUrl = `${defaultReleasesUrl}/tag/${encodeURIComponent(t.name)}`;
+                }
+              }
+            }
+          }
+        }
+
+        if (timerId) clearTimeout(timerId);
+
+        if (latestTag) {
+          try {
+            localStorage.setItem(VERSION_CACHE_KEY, JSON.stringify({
+              latestTag,
+              releaseUrl,
+              checkedAt: Date.now()
+            }));
+          } catch (_) {}
+          applyResult(latestTag, releaseUrl, forceRefresh);
+        } else if (forceRefresh) {
+          this.showToast(`Current version: ${APP_VERSION}. Could not find published releases on GitHub.`, 'info', 4000);
+        }
+      } catch (_) {
+        // Offline or GitHub API unreachable: fail silently unless user manually clicked
+        if (forceRefresh) {
+          this.showToast(`Unable to reach GitHub right now (current version: ${APP_VERSION}).`, 'warning', 4000);
+        }
+      }
     },
 
     /**
