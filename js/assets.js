@@ -122,6 +122,17 @@
     });
   }
 
+  function txAmountInCzk(t) {
+    const amt = Number(t?.amount || 0);
+    const curr = t?.currency || 'CZK';
+    const Models = (global.PFD && global.PFD.Models) || null;
+    if (curr !== 'CZK' && Models && typeof Models.convertCurrency === 'function') {
+      const rates = (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+      return Models.convertCurrency(amt, curr, 'CZK', rates);
+    }
+    return amt;
+  }
+
   const Assets = {
     /**
      * Portfolio matching predicates and impact formulas
@@ -129,7 +140,7 @@
     PORTFOLIO_MATCHERS: {
       savings: {
         match: (t) => t && !t.isDeleted && (t.accountType === 'savings' || (t.accountName && t.accountName.toLowerCase().includes('savings'))),
-        impact: (t) => Number(t.amount || 0)
+        impact: (t) => txAmountInCzk(t)
       },
       pension: {
         match: (t) => {
@@ -138,7 +149,7 @@
           const text = [t.merchant, t.description, t.notes, t.note].filter(Boolean).join(' ').toLowerCase();
           return text.includes('penzijní') || text.includes('penzijni') || text.includes('pension');
         },
-        impact: (t) => -Number(t.amount || 0)
+        impact: (t) => -txAmountInCzk(t)
       },
       ibkr_secondary: {
         match: (t) => {
@@ -147,7 +158,7 @@
           const text = [t.merchant, t.description, t.notes, t.note].filter(Boolean).join(' ').toLowerCase();
           return text.includes('secondary portfolio') || (text.includes('ibkr') && text.includes('secondary'));
         },
-        impact: (t) => -Number(t.amount || 0)
+        impact: (t) => -txAmountInCzk(t)
       },
       ibkr_main: {
         match: (t) => {
@@ -157,7 +168,7 @@
           if (text.includes('secondary')) return false;
           return text.includes('ibkr') || text.includes('interactive brokers');
         },
-        impact: (t) => -Number(t.amount || 0)
+        impact: (t) => -txAmountInCzk(t)
       }
     },
 

@@ -204,9 +204,16 @@
       let housingSum = 0;
       const housingMonths = new Set();
 
+      const Models = (global.PFD && global.PFD.Models) || null;
+      const rates = (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+
       for (const tx of txList) {
         if (!tx || tx.isInternal || Number(tx.amount) >= 0) continue;
-        const absAmt = Math.abs(Number(tx.amount) || 0);
+        const rawAbs = Math.abs(Number(tx.amount) || 0);
+        const txCurr = tx.currency || 'CZK';
+        const absAmt = (txCurr !== 'CZK' && Models && typeof Models.convertCurrency === 'function')
+          ? Models.convertCurrency(rawAbs, txCurr, 'CZK', rates)
+          : rawAbs;
         const ym = typeof tx.date === 'string' && tx.date.length >= 7 ? tx.date.slice(0, 7) : null;
         const cat = String(tx.category || '').toLowerCase();
         const text = `${tx.description || ''} ${tx.merchant || ''} ${tx.notes || ''}`.toLowerCase();
@@ -534,7 +541,18 @@
         const evalStatus = this.evaluateSubscriptionStatus(existing, nonInternalDebits, referenceDate);
         if (evalStatus.isLeak && evalStatus.matchingCharges.length > 0) {
           const charges = evalStatus.matchingCharges;
-          const avg = charges.reduce((s, t) => s + Math.abs(t.amount), 0) / charges.length;
+          const targetCurr = existing.currency || 'CZK';
+          const Models = (global.PFD && global.PFD.Models) || null;
+          const rates = (recurringState && !Array.isArray(recurringState) && recurringState.exchangeRates) ||
+            (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+          const avg = charges.reduce((s, t) => {
+            const raw = Math.abs(Number(t.amount) || 0);
+            const tCurr = t.currency || 'CZK';
+            const converted = (tCurr !== targetCurr && Models && typeof Models.convertCurrency === 'function')
+              ? Models.convertCurrency(raw, tCurr, targetCurr, rates)
+              : raw;
+            return s + converted;
+          }, 0) / charges.length;
           const suggestedAmount = Math.round(avg * 100) / 100;
 
           suggestions.push({

@@ -3877,29 +3877,34 @@
 
       if (emptyState) emptyState.classList.add('hidden');
 
-      const formatVal = (val) => {
+      const formatVal = (val, fromCurr = 'CZK') => {
+        const srcCurr = fromCurr || 'CZK';
         if (!Models) return `${val} ${activeCurr}`;
-        return Models.formatCurrency(Models.convertCurrency(val, 'CZK', activeCurr, rates), activeCurr);
+        const converted = srcCurr === activeCurr
+          ? val
+          : Models.convertCurrency(val, srcCurr, activeCurr, rates);
+        return Models.formatCurrency(converted, activeCurr);
       };
 
       const html = suggestions.map(s => {
         const badgeClass = s.badgeType === 'purple' ? 'sug-badge-purple' : (s.badgeType === 'warning' ? 'sug-badge-warning' : 'sug-badge-primary');
+        const sugCurr = s.currency || 'CZK';
         const diffSign = s.difference > 0 ? '+' : '';
-        const diffFormatted = `${diffSign}${formatVal(Math.abs(s.difference))}`;
+        const diffFormatted = `${diffSign}${formatVal(Math.abs(s.difference), sugCurr)}`;
 
         let amountsHtml = '';
         if (s.currentAmount > 0) {
           amountsHtml = `
             <div class="sug-amounts-row">
-              <span class="amount-current">${formatVal(s.currentAmount)}</span>
+              <span class="amount-current">${formatVal(s.currentAmount, sugCurr)}</span>
               <span class="amount-arrow">&rarr;</span>
-              <span class="amount-suggested">${formatVal(s.suggestedAmount)}/mo</span>
+              <span class="amount-suggested">${formatVal(s.suggestedAmount, sugCurr)}/mo</span>
             </div>
           `;
         } else {
           amountsHtml = `
             <div class="sug-amounts-row">
-              <span class="amount-suggested">${formatVal(s.suggestedAmount)}/month</span>
+              <span class="amount-suggested">${formatVal(s.suggestedAmount, sugCurr)}/month</span>
             </div>
           `;
         }
@@ -4694,8 +4699,16 @@
         }
 
         if (col === 'amount') {
-          const numA = typeof a.amount === 'number' ? a.amount : 0;
-          const numB = typeof b.amount === 'number' ? b.amount : 0;
+          const Models = global.PFD && global.PFD.Models;
+          const rates = this.state?.exchangeRates;
+          const rawA = typeof a.amount === 'number' ? a.amount : 0;
+          const rawB = typeof b.amount === 'number' ? b.amount : 0;
+          const numA = (Models && typeof Models.convertCurrency === 'function')
+            ? Models.convertCurrency(rawA, a.currency || 'CZK', 'CZK', rates)
+            : rawA;
+          const numB = (Models && typeof Models.convertCurrency === 'function')
+            ? Models.convertCurrency(rawB, b.currency || 'CZK', 'CZK', rates)
+            : rawB;
           return (numA - numB) * dir;
         }
 
@@ -4787,16 +4800,17 @@
           const amountClass = isPos ? 'tx-positive' : (isZero ? 'tx-zero' : 'tx-negative');
 
           let formattedAmount;
+          const txCurr = tx.currency || 'CZK';
           if (Models && typeof Models.formatCurrency === 'function') {
-            const convertedAmount = activeCurr === 'CZK'
+            const convertedAmount = txCurr === activeCurr
               ? tx.amount
-              : Models.convertCurrency(tx.amount, 'CZK', activeCurr, this.state?.exchangeRates);
+              : Models.convertCurrency(tx.amount, txCurr, activeCurr, this.state?.exchangeRates);
             formattedAmount = Models.formatCurrency(convertedAmount, activeCurr);
             if (isPos && !formattedAmount.startsWith('+')) {
               formattedAmount = '+' + formattedAmount;
             }
           } else {
-            formattedAmount = `${tx.amount.toFixed(2)} ${activeCurr}`;
+            formattedAmount = `${tx.amount.toFixed(2)} ${txCurr}`;
           }
 
           let accountClass = 'account-main';
@@ -5355,9 +5369,13 @@
       const Models = global.PFD.Models;
       const activeCurr = this.state?.settings?.currency || 'EUR';
       if (amountEl) {
+        const txCurr = tx.currency || 'CZK';
+        const displayAmount = (Models && typeof Models.convertCurrency === 'function' && txCurr !== activeCurr)
+          ? Models.convertCurrency(tx.amount, txCurr, activeCurr, this.state?.exchangeRates)
+          : tx.amount;
         amountEl.textContent = Models && typeof Models.formatCurrency === 'function'
-          ? Models.formatCurrency(activeCurr === 'CZK' ? tx.amount : Models.convertCurrency(tx.amount, 'CZK', activeCurr, this.state?.exchangeRates), activeCurr)
-          : `${tx.amount} ${tx.currency || activeCurr}`;
+          ? Models.formatCurrency(displayAmount, activeCurr)
+          : `${tx.amount} ${txCurr}`;
       }
 
       if (tickerInput) tickerInput.value = tx.ticker || '';
