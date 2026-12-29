@@ -510,6 +510,14 @@
         }
       }
 
+      // Auto-detect internal transfers between recognized own accounts
+      if (Array.isArray(state.transactions) && parser && typeof parser.syncOwnAccountInternalTransfers === 'function') {
+        const ownSync = parser.syncOwnAccountInternalTransfers(state.transactions, state.accountLabels);
+        if (ownSync && ownSync.updatedCount > 0) {
+          mutated = true;
+        }
+      }
+
       // Auto-sync CSV-derived recurring items (Fixed, Variable, Investments, Subscriptions)
       if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
         if (global.PFD.Recurring.syncFromTransactions(state)) {
@@ -870,6 +878,9 @@
       }
 
       if (addedCount > 0) {
+        if (parser && typeof parser.syncOwnAccountInternalTransfers === 'function') {
+          parser.syncOwnAccountInternalTransfers(state.transactions, state.accountLabels);
+        }
         if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
           global.PFD.Recurring.syncFromTransactions(state);
         }
@@ -1287,6 +1298,86 @@
         : (details.price !== undefined ? details.price : details.purchasePrice);
       if (priceVal !== undefined) updates.stockPrice = priceVal;
       return this.updateTransaction(id, updates);
+    },
+
+    /**
+     * Save or update a recognized account's display name and type, propagate the
+     * label to all matching transactions, and re-run own-account internal transfer detection.
+     * @param {string} accountKey - Raw account identifier (number/IBAN/name)
+     * @param {{ label: string, accountType: 'main'|'savings'|'credit'|'custom', mode?: string }} config
+     * @returns {{ updatedTxCount: number, internalDetectedCount: number }}
+     */
+    upsertRecognizedAccount(accountKey, config = {}) {
+      const cleanKey = String(accountKey || '').trim();
+      if (!cleanKey) return { updatedTxCount: 0, internalDetectedCount: 0 };
+
+      const state = this.loadState();
+      state.accountLabels = (state.accountLabels && typeof state.accountLabels === 'object' && !Array.isArray(state.accountLabels))
+        ? state.accountLabels
+        : {};
+
+      const validTypes = new Set(['main', 'savings', 'credit', 'custom']);
+      const rawType = String(config.accountType || 'main').trim().toLowerCase();
+      const accountType = validTypes.has(rawType) ? rawType : 'main';
+      const defaultName = accountType === 'savings'
+        ? 'Savings'
+        : (accountType === 'credit' ? 'Credit Card' : (accountType === 'main' ? 'Checking' : cleanKey));
+      const label = String(config.label || '').trim() || defaultName;
+      const mode = config.mode || (accountType === 'savings' ? 'saving' : (accountType === 'main' && label.toLowerCase() === 'checking' ? 'checking' : 'custom'));
+
+      state.accountLabels[cleanKey] = { mode, label, accountType };
+
+      let updatedTxCount = 0;
+      const keyLower = cleanKey.toLowerCase();
+      if (Array.isArray(state.transactions)) {
+        for (const t of state.transactions) {
+          if (!t || t.isDeleted) continue;
+          const tAcc = String(t.account || '').trim();
+          const tName = String(t.accountName || '').trim();
+          const matchesKey = tAcc
+            ? tAcc.toLowerCase() === keyLower
+            : tName.toLowerCase() === keyLower;
+          if (matchesKey) {
+            t.accountName = label;
+            t.accountType = accountType === 'custom' ? 'main' : accountType;
+            updatedTxCount++;
+          }
+        }
+      }
+
+      let internalDetectedCount = 0;
+      const parser = global.PFD && global.PFD.Parser;
+      if (parser && typeof parser.syncOwnAccountInternalTransfers === 'function') {
+        const res = parser.syncOwnAccountInternalTransfers(state.transactions, state.accountLabels);
+        internalDetectedCount = (res && res.updatedCount) || 0;
+      }
+
+      if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+        global.PFD.Recurring.syncFromTransactions(state);
+      }
+      if (global.PFD && global.PFD.Assets && typeof global.PFD.Assets.syncDynamicBalances === 'function') {
+        global.PFD.Assets.syncDynamicBalances(state);
+      }
+
+      this.saveState(state);
+      return { updatedTxCount, internalDetectedCount };
+    },
+
+    /**
+     * Remove a manually registered account from state.accountLabels.
+     * @param {string} accountKey
+     * @returns {boolean}
+     */
+    removeRecognizedAccount(accountKey) {
+      const cleanKey = String(accountKey || '').trim();
+      if (!cleanKey) return false;
+      const state = this.loadState();
+      if (!state.accountLabels || !Object.prototype.hasOwnProperty.call(state.accountLabels, cleanKey)) {
+        return false;
+      }
+      delete state.accountLabels[cleanKey];
+      this.saveState(state);
+      return true;
     },
 
     /**

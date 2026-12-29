@@ -921,6 +921,101 @@ html, body {
   white-space: nowrap;
 }
 
+/* Payment In / Out Icon Column */
+.th-flow,
+.td-flow {
+  width: 68px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tx-flow-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  vertical-align: middle;
+}
+
+.tx-flow-in {
+  color: var(--success, #10b981);
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.tx-flow-out {
+  color: var(--danger, #f87171);
+  background: rgba(248, 113, 113, 0.14);
+  border: 1px solid rgba(248, 113, 113, 0.3);
+}
+
+.tx-flow-internal {
+  color: var(--primary, #38bdf8);
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.tx-flow-zero {
+  color: var(--text-muted);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+}
+
+/* Recognized Accounts Card */
+.recognized-account-add-form {
+  margin-bottom: 0.9rem;
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+}
+
+.recognized-account-add-grid {
+  display: grid;
+  grid-template-columns: 1.3fr 1.2fr 0.9fr auto;
+  gap: 0.65rem;
+  align-items: end;
+}
+
+.recognized-accounts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.recognized-account-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.35fr) minmax(160px, 1.1fr) minmax(130px, 0.8fr) auto;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+}
+
+.recognized-account-id {
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.recognized-account-meta {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  margin-top: 0.12rem;
+}
+
+@media (max-width: 820px) {
+  .recognized-account-add-grid,
+  .recognized-account-row {
+    grid-template-columns: 1fr;
+  }
+}
+
 .tx-note-tag {
   color: var(--warning);
   font-weight: 500;

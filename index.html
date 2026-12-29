@@ -19,7 +19,7 @@
       <div class="brand-text-wrap">
         <h1 class="brand-title">Personal Finance Dashboard</h1>
         <div class="brand-version-row">
-          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.0-beta.8</button>
+          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.0-beta.9</button>
           <a id="app-update-badge" class="brand-update-badge hidden" href="https://github.com/matejduricek/personal-finance-dashboard/releases" target="_blank" rel="noopener noreferrer" title="A newer version is available on GitHub">
             Update Available
           </a>
@@ -566,6 +566,60 @@
           </div>
         </article>
 
+        <!-- Collapsible Card: Recognized Accounts -->
+        <article class="dash-card dash-card-full" id="card-recognized-accounts">
+          <div class="dash-card-header">
+            <div class="card-title-group">
+              <svg class="card-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+                <line x1="2" y1="10" x2="22" y2="10"></line>
+              </svg>
+              <h2 class="card-title">Recognized Accounts</h2>
+              <span id="recognized-accounts-count" class="badge-mini" style="font-size: 0.75rem; padding: 0.15rem 0.55rem; border-radius: 999px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); color: var(--text-secondary);">0</span>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <button type="button" id="btn-toggle-add-account" class="btn btn-sm btn-secondary" title="Register an additional own account for internal transfer detection">
+                + Add Account
+              </button>
+            </div>
+          </div>
+
+          <p class="text-muted" style="font-size: 0.82rem; margin: 0 0 0.85rem 0;">
+            Accounts recognized from your imported CSVs or added manually. Edit names and types below &mdash; transfers between any recognized accounts are automatically marked as <strong>Internal Transfer</strong>.
+          </p>
+
+          <!-- Inline Add Recognized Account Form -->
+          <form id="form-add-recognized-account" class="recognized-account-add-form hidden">
+            <div class="recognized-account-add-grid">
+              <div>
+                <label for="new-rec-acc-key" style="display: block; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 0.2rem;">Account Number / IBAN / ID</label>
+                <input type="text" id="new-rec-acc-key" class="form-input" placeholder="e.g. IBAN, account number, or card ID" required style="width: 100%;">
+              </div>
+              <div>
+                <label for="new-rec-acc-name" style="display: block; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 0.2rem;">Display Name</label>
+                <input type="text" id="new-rec-acc-name" class="form-input" placeholder="e.g. Emergency Savings" maxlength="48" required style="width: 100%;">
+              </div>
+              <div>
+                <label for="new-rec-acc-type" style="display: block; font-size: 0.74rem; color: var(--text-muted); margin-bottom: 0.2rem;">Account Type</label>
+                <select id="new-rec-acc-type" class="form-select" style="width: 100%;">
+                  <option value="main">Checking</option>
+                  <option value="savings">Savings</option>
+                  <option value="credit">Credit Card</option>
+                  <option value="custom">Custom</option>
+                </select>
+              </div>
+              <div style="display: flex; align-items: flex-end; gap: 0.4rem;">
+                <button type="submit" class="btn btn-sm btn-primary">Add</button>
+                <button type="button" id="btn-cancel-add-account" class="btn btn-sm btn-ghost">Cancel</button>
+              </div>
+            </div>
+          </form>
+
+          <div id="recognized-accounts-list" class="recognized-accounts-list">
+            <!-- Populated dynamically by app.js -->
+          </div>
+        </article>
+
         <!-- Collapsible Card: Imported Transactions Ledger -->
         <article class="dash-card dash-card-full" id="card-data-import-transactions">
           <div class="dash-card-header">
@@ -674,6 +728,9 @@
                   </th>
                   <th class="th-sortable" data-sort="date" data-sort-type="value">
                     Date <span class="sort-icon" id="sort-icon-date">▼</span>
+                  </th>
+                  <th class="th-sortable th-flow" data-sort="direction" data-sort-type="value" title="Sort by Payment In / Payment Out">
+                    In/Out <span class="sort-icon" id="sort-icon-direction"></span>
                   </th>
                   <th class="th-sortable" data-sort="accountName" data-sort-type="alpha">
                     Account <span class="sort-icon" id="sort-icon-accountName"></span>

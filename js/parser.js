@@ -590,6 +590,110 @@
     },
 
     /**
+     * Build canonical normalized forms of a bank/card account identifier so matching
+     * works across spaces, casing, and optional Czech leading-zero prefixes.
+     * @param {string} raw
+     * @returns {Array<string>}
+     */
+    getCanonicalAccountKeys(raw) {
+      const norm = normalizeText(raw);
+      if (!norm || norm.length < 4 || GENERIC_RULE_TERMS.has(norm)) return [];
+      const compact = norm.replace(/\s+/g, '');
+      const keys = new Set();
+      if (compact.length >= 4) keys.add(compact);
+      // Strip leading zeros on numeric account numbers (prefix-body/bankCode)
+      if (/^[0-9\-\/]+$/.test(compact)) {
+        const noPrefix = compact.replace(/^0+-/, '');
+        const stripped = noPrefix.replace(/^0+(?=\d)/, '');
+        if (stripped.length >= 4) keys.add(stripped);
+      }
+      return Array.from(keys);
+    },
+
+    /**
+     * Automatically detect and mark internal transfers whenever a transaction transfers
+     * between two distinct recognized own accounts (discovered from transactions or
+     * saved `accountLabels`). Respects transactions manually edited to a specific
+     * non-internal category.
+     * @param {Array<Object>} transactions
+     * @param {Object} [accountLabels]
+     * @returns {{ updatedCount: number, recognizedAccountsCount: number }}
+     */
+    syncOwnAccountInternalTransfers(transactions, accountLabels = null) {
+      if (!Array.isArray(transactions) || transactions.length === 0) {
+        return { updatedCount: 0, recognizedAccountsCount: 0 };
+      }
+
+      const ownCanonMap = new Map(); // canonicalKey -> primaryAccountId
+      const distinctOwnAccounts = new Set();
+
+      const registerOwnAccount = (rawKey) => {
+        const canonicals = this.getCanonicalAccountKeys(rawKey);
+        if (canonicals.length === 0) return;
+        const primary = canonicals[canonicals.length - 1];
+        distinctOwnAccounts.add(primary);
+        for (const c of canonicals) {
+          if (!ownCanonMap.has(c)) ownCanonMap.set(c, primary);
+        }
+      };
+
+      if (accountLabels && typeof accountLabels === 'object') {
+        for (const key of Object.keys(accountLabels)) {
+          registerOwnAccount(key);
+        }
+      }
+
+      for (const tx of transactions) {
+        if (!tx || tx.isDeleted) continue;
+        if (tx.account) registerOwnAccount(tx.account);
+      }
+
+      if (distinctOwnAccounts.size < 2) {
+        return { updatedCount: 0, recognizedAccountsCount: distinctOwnAccounts.size };
+      }
+
+      let updatedCount = 0;
+      for (const tx of transactions) {
+        if (!tx || tx.isDeleted || tx.isInternal) continue;
+
+        // Respect explicit manual user categorization into a specific external category
+        const curCat = String(tx.category || '').trim();
+        if (tx.isEdited && curCat && curCat !== 'Other' && curCat !== 'Transfers' && curCat !== 'Internal Transfer') {
+          continue;
+        }
+
+        const selfCanonicals = this.getCanonicalAccountKeys(tx.account);
+        const selfPrimary = selfCanonicals.length > 0 ? (ownCanonMap.get(selfCanonicals[0]) || selfCanonicals[selfCanonicals.length - 1]) : null;
+
+        const cpCandidates = [];
+        if (tx.counterpartyAccount) cpCandidates.push(tx.counterpartyAccount);
+        else if (tx.merchant && /\d{4,}/.test(String(tx.merchant))) cpCandidates.push(tx.merchant);
+
+        let matchedOtherOwnAccount = false;
+        for (const cpRaw of cpCandidates) {
+          const cpCanonicals = this.getCanonicalAccountKeys(cpRaw);
+          for (const c of cpCanonicals) {
+            const ownerPrimary = ownCanonMap.get(c);
+            if (ownerPrimary && ownerPrimary !== selfPrimary) {
+              matchedOtherOwnAccount = true;
+              break;
+            }
+          }
+          if (matchedOtherOwnAccount) break;
+        }
+
+        if (matchedOtherOwnAccount) {
+          tx.isInternal = true;
+          tx.category = 'Internal Transfer';
+          tx.isInvestmentTransfer = false;
+          updatedCount++;
+        }
+      }
+
+      return { updatedCount, recognizedAccountsCount: distinctOwnAccounts.size };
+    },
+
+    /**
      * Identify distinct accounts present in a batch of parsed transactions.
      * Used to prompt the user to label accounts when multiple accounts are detected.
      * @param {Array<Object>} transactions

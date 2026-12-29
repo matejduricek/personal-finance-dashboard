@@ -25,7 +25,7 @@
   global.PFD = global.PFD || {};
 
   // Current dashboard version (keep in sync with GitHub release tag) & repository for update checks
-  const APP_VERSION = 'v0.1.0-beta.8';
+  const APP_VERSION = 'v0.1.0-beta.9';
   const GITHUB_REPO = 'matejduricek/personal-finance-dashboard';
   const VERSION_CACHE_KEY = 'pfd_version_check_cache';
   const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -216,6 +216,7 @@
       this.bindRecurringModal();
       this.bindCSVImport();
       this.bindCsvAccountWizardModal();
+      this.bindRecognizedAccounts();
       this.bindTableControls();
       this.bindEditModal();
       this.bindSimilarTxConfirmModal();
@@ -4924,6 +4925,228 @@
     },
 
     /**
+     * Bind Recognized Accounts section controls (inline edit name/type, add & remove account)
+     */
+    bindRecognizedAccounts() {
+      const listEl = document.getElementById('recognized-accounts-list');
+      const toggleAddBtn = document.getElementById('btn-toggle-add-account');
+      const cancelAddBtn = document.getElementById('btn-cancel-add-account');
+      const addForm = document.getElementById('form-add-recognized-account');
+
+      const hideAddForm = () => {
+        if (addForm) {
+          addForm.classList.add('hidden');
+          addForm.reset();
+        }
+      };
+
+      if (toggleAddBtn && addForm) {
+        toggleAddBtn.addEventListener('click', () => {
+          const isHidden = addForm.classList.contains('hidden');
+          if (isHidden) {
+            addForm.classList.remove('hidden');
+            const keyInput = document.getElementById('new-rec-acc-key');
+            if (keyInput) keyInput.focus();
+          } else {
+            hideAddForm();
+          }
+        });
+      }
+
+      if (cancelAddBtn) {
+        cancelAddBtn.addEventListener('click', hideAddForm);
+      }
+
+      if (addForm) {
+        addForm.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const keyVal = document.getElementById('new-rec-acc-key')?.value?.trim() || '';
+          const nameVal = document.getElementById('new-rec-acc-name')?.value?.trim() || '';
+          const typeVal = document.getElementById('new-rec-acc-type')?.value || 'main';
+          if (!keyVal) {
+            this.showToast('Please enter an account number, IBAN, or identifier.', 'warning');
+            return;
+          }
+          if (global.PFD.Storage && typeof global.PFD.Storage.upsertRecognizedAccount === 'function') {
+            const res = global.PFD.Storage.upsertRecognizedAccount(keyVal, {
+              label: nameVal || keyVal,
+              accountType: typeVal
+            });
+            this.state = global.PFD.Storage.loadState();
+            global.PFD.state = this.state;
+            this.advisorReport = null;
+            hideAddForm();
+            const intMsg = res.internalDetectedCount > 0
+              ? ` (${res.internalDetectedCount} internal transfer${res.internalDetectedCount === 1 ? '' : 's'} auto-detected)`
+              : '';
+            this.showToast(`Added recognized account "${nameVal || keyVal}"${intMsg}.`, 'success', 4500);
+            this.populateCategoryDropdowns();
+            this.renderDashboardMetrics();
+            this.renderTable();
+          }
+        });
+      }
+
+      if (listEl) {
+        listEl.addEventListener('click', (e) => {
+          const saveBtn = e.target.closest('.btn-save-rec-acc');
+          if (saveBtn) {
+            const row = saveBtn.closest('.recognized-account-row');
+            if (!row) return;
+            const accKey = row.getAttribute('data-account-key') || '';
+            const nameInput = row.querySelector('.rec-acc-name-input');
+            const typeSelect = row.querySelector('.rec-acc-type-select');
+            const newName = nameInput ? nameInput.value.trim() : '';
+            const newType = typeSelect ? typeSelect.value : 'main';
+
+            if (!newName) {
+              if (nameInput) nameInput.focus();
+              this.showToast('Account display name cannot be empty.', 'warning');
+              return;
+            }
+
+            if (global.PFD.Storage && typeof global.PFD.Storage.upsertRecognizedAccount === 'function') {
+              const res = global.PFD.Storage.upsertRecognizedAccount(accKey, {
+                label: newName,
+                accountType: newType
+              });
+              this.state = global.PFD.Storage.loadState();
+              global.PFD.state = this.state;
+              this.advisorReport = null;
+              const intMsg = res.internalDetectedCount > 0
+                ? ` · ${res.internalDetectedCount} internal transfer${res.internalDetectedCount === 1 ? '' : 's'} detected`
+                : '';
+              this.showToast(`Saved account "${newName}" (${res.updatedTxCount} tx updated${intMsg}).`, 'success', 4500);
+              this.populateCategoryDropdowns();
+              this.renderDashboardMetrics();
+              this.renderTable();
+            }
+            return;
+          }
+
+          const delBtn = e.target.closest('.btn-remove-rec-acc');
+          if (delBtn) {
+            const row = delBtn.closest('.recognized-account-row');
+            const accKey = row ? row.getAttribute('data-account-key') : '';
+            if (accKey && global.PFD.Storage && typeof global.PFD.Storage.removeRecognizedAccount === 'function') {
+              global.PFD.Storage.removeRecognizedAccount(accKey);
+              this.state = global.PFD.Storage.loadState();
+              global.PFD.state = this.state;
+              this.showToast(`Removed account "${accKey}".`, 'info', 3000);
+              this.populateAccountFilterDropdown();
+              this.renderRecognizedAccounts();
+            }
+          }
+        });
+
+        listEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && e.target && e.target.classList.contains('rec-acc-name-input')) {
+            e.preventDefault();
+            const row = e.target.closest('.recognized-account-row');
+            const saveBtn = row ? row.querySelector('.btn-save-rec-acc') : null;
+            if (saveBtn) saveBtn.click();
+          }
+        });
+      }
+    },
+
+    /**
+     * Render Recognized Accounts card from imported transactions and saved accountLabels
+     */
+    renderRecognizedAccounts() {
+      const listEl = document.getElementById('recognized-accounts-list');
+      const countEl = document.getElementById('recognized-accounts-count');
+      if (!listEl) return;
+
+      const txs = Array.isArray(this.state?.transactions) ? this.state.transactions.filter(t => t && !t.isDeleted) : [];
+      const savedLabels = (this.state && this.state.accountLabels && typeof this.state.accountLabels === 'object')
+        ? this.state.accountLabels
+        : {};
+      const Parser = global.PFD && global.PFD.Parser;
+
+      const fromTxs = (Parser && typeof Parser.extractIdentifiableAccounts === 'function')
+        ? Parser.extractIdentifiableAccounts(txs, savedLabels)
+        : [];
+
+      const byKey = new Map();
+      for (const acc of fromTxs) {
+        const saved = savedLabels[acc.accountKey];
+        const resolvedType = (saved && saved.accountType)
+          ? saved.accountType
+          : (acc.detectedType === 'savings' ? 'savings' : (acc.detectedType === 'credit' ? 'credit' : 'main'));
+        const resolvedName = (saved && saved.label)
+          ? saved.label
+          : (acc.rawAccountName || acc.suggestedLabel || acc.accountKey);
+        byKey.set(acc.accountKey, {
+          accountKey: acc.accountKey,
+          label: resolvedName,
+          accountType: resolvedType,
+          txCount: acc.txCount,
+          currencies: acc.currencies || [],
+          dateRange: acc.dateRange || ''
+        });
+      }
+
+      // Include any manually registered accounts from state.accountLabels that have 0 transactions so far
+      for (const [key, cfg] of Object.entries(savedLabels)) {
+        if (!key || byKey.has(key)) continue;
+        byKey.set(key, {
+          accountKey: key,
+          label: (cfg && cfg.label) ? cfg.label : key,
+          accountType: (cfg && cfg.accountType) ? cfg.accountType : 'main',
+          txCount: 0,
+          currencies: [],
+          dateRange: ''
+        });
+      }
+
+      const accounts = Array.from(byKey.values()).sort((a, b) => b.txCount - a.txCount || a.accountKey.localeCompare(b.accountKey));
+
+      if (countEl) {
+        countEl.textContent = String(accounts.length);
+      }
+
+      if (accounts.length === 0) {
+        listEl.innerHTML = `<div class="text-muted" style="font-size: 0.82rem; padding: 0.5rem 0;">No accounts recognized yet. Import a bank or credit card CSV above, or click <strong>+ Add Account</strong>.</div>`;
+        return;
+      }
+
+      listEl.innerHTML = accounts.map((acc) => {
+        const currStr = acc.currencies.length > 0 ? ` · ${acc.currencies.join(', ')}` : '';
+        const metaText = acc.txCount > 0
+          ? `${acc.txCount} transaction${acc.txCount === 1 ? '' : 's'}${currStr}${acc.dateRange ? ` · ${acc.dateRange}` : ''}`
+          : 'Registered manually (0 transactions yet)';
+        const removeBtn = acc.txCount === 0
+          ? `<button type="button" class="btn btn-sm btn-ghost text-danger btn-remove-rec-acc" title="Remove registered account">&times;</button>`
+          : '';
+
+        return `
+          <div class="recognized-account-row" data-account-key="${escapeHtml(acc.accountKey)}">
+            <div>
+              <div class="recognized-account-id">${escapeHtml(acc.accountKey)}</div>
+              <div class="recognized-account-meta">${escapeHtml(metaText)}</div>
+            </div>
+            <div>
+              <input type="text" class="form-input rec-acc-name-input" value="${escapeHtml(acc.label)}" placeholder="Account name" maxlength="48" aria-label="Display name for ${escapeHtml(acc.accountKey)}" style="width: 100%;">
+            </div>
+            <div>
+              <select class="form-select rec-acc-type-select" aria-label="Account type for ${escapeHtml(acc.accountKey)}" style="width: 100%;">
+                <option value="main" ${acc.accountType === 'main' ? 'selected' : ''}>Checking</option>
+                <option value="savings" ${acc.accountType === 'savings' ? 'selected' : ''}>Savings</option>
+                <option value="credit" ${acc.accountType === 'credit' ? 'selected' : ''}>Credit Card</option>
+                <option value="custom" ${acc.accountType === 'custom' ? 'selected' : ''}>Custom</option>
+              </select>
+            </div>
+            <div style="display: flex; align-items: center; gap: 0.35rem; justify-content: flex-end;">
+              <button type="button" class="btn btn-sm btn-primary btn-save-rec-acc">Save</button>
+              ${removeBtn}
+            </div>
+          </div>
+        `;
+      }).join('');
+    },
+
+    /**
      * Populate Category Dropdown Options
      */
     populateCategoryDropdowns() {
@@ -5334,6 +5557,13 @@
           return valA.localeCompare(valB) * dir;
         }
 
+        if (col === 'direction') {
+          const flowVal = (t) => (Number(t.amount) > 0 ? 1 : (Number(t.amount) < 0 ? -1 : 0));
+          const diff = (flowVal(a) - flowVal(b)) * dir;
+          if (diff !== 0) return diff;
+          return String(b.date || '').localeCompare(String(a.date || ''));
+        }
+
         if (col === 'amount') {
           const Models = global.PFD && global.PFD.Models;
           const rates = this.state?.exchangeRates;
@@ -5407,6 +5637,8 @@
 
       if (!tbody) return;
 
+      this.renderRecognizedAccounts();
+
       const sortedList = this.getSortedFilteredTransactions();
       const totalCount = sortedList.length;
 
@@ -5458,8 +5690,8 @@
           }
 
           let accountClass = 'account-main';
-          if ((tx.accountName || '').includes('Savings')) accountClass = 'account-savings';
-          else if ((tx.accountName || '').includes('Credit Card')) accountClass = 'account-card';
+          if (tx.accountType === 'savings' || (tx.accountName || '').toLowerCase().includes('saving')) accountClass = 'account-savings';
+          else if (tx.accountType === 'credit' || (tx.accountName || '').toLowerCase().includes('credit')) accountClass = 'account-card';
 
           const categoryPill = tx.isInternal
             ? `<span class="badge-internal" title="Excluded from external living expenses and income">Internal Transfer</span>`
@@ -5496,12 +5728,26 @@
             ? `<div class="tx-dest-acc text-muted" style="font-size: 0.72rem; margin-top: 0.1rem;" title="Destination account: ${escapeHtml(tx.counterpartyAccount)}">${escapeHtml(tx.counterpartyAccount)}</div>`
             : '';
 
+          let flowIconHtml;
+          if (isPos) {
+            const flowTitle = tx.isInternal ? 'Internal Transfer (In)' : 'Payment In';
+            const flowClass = tx.isInternal ? 'tx-flow-internal' : 'tx-flow-in';
+            flowIconHtml = `<span class="tx-flow-icon ${flowClass}" title="${flowTitle}" aria-label="${flowTitle}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="17" y1="7" x2="7" y2="17"></line><polyline points="17 17 7 17 7 7"></polyline></svg></span>`;
+          } else if (!isZero) {
+            const flowTitle = tx.isInternal ? 'Internal Transfer (Out)' : 'Payment Out';
+            const flowClass = tx.isInternal ? 'tx-flow-internal' : 'tx-flow-out';
+            flowIconHtml = `<span class="tx-flow-icon ${flowClass}" title="${flowTitle}" aria-label="${flowTitle}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg></span>`;
+          } else {
+            flowIconHtml = `<span class="tx-flow-icon tx-flow-zero" title="Zero amount" aria-label="Zero amount"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"></line></svg></span>`;
+          }
+
           rowsHtml += `
             <tr data-id="${escapeHtml(tx.id)}" class="${isSelected ? 'row-selected' : ''}">
               <td class="td-cb">
                 <input type="checkbox" class="tx-select-cb" data-id="${escapeHtml(tx.id)}" ${isSelected ? 'checked' : ''} aria-label="Select transaction">
               </td>
               <td class="tx-date tabular-nums">${escapeHtml(tx.displayDate || tx.date)}</td>
+              <td class="td-flow">${flowIconHtml}</td>
               <td><span class="badge-account ${accountClass}">${escapeHtml(tx.accountName || tx.account)}</span></td>
               <td class="td-merchant">
                 <div class="tx-merchant" title="${escapeHtml(merchantDisplay)}">${escapeHtml(merchantDisplay)}</div>
@@ -5560,7 +5806,7 @@
     },
 
     updateSortIndicators() {
-      const cols = ['date', 'accountName', 'merchant', 'description', 'category', 'amount'];
+      const cols = ['date', 'direction', 'accountName', 'merchant', 'description', 'category', 'amount'];
       cols.forEach(col => {
         const icon = document.getElementById(`sort-icon-${col}`);
         const th = document.querySelector(`#tx-table th[data-sort="${col}"]`);
