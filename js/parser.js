@@ -1018,13 +1018,17 @@
 
           const rawCurr = idxCurr !== -1 ? String(cells[idxCurr] || 'EUR').trim() : 'EUR';
           const rawCurrUpper = rawCurr.toUpperCase();
-          const priceCurrency = (rawCurrUpper === 'GBX' || rawCurr === 'GBp') ? 'GBp' : (rawCurrUpper || 'EUR');
-          const currency = priceCurrency === 'GBp' ? 'GBP' : priceCurrency;
+          const isPenceInput = (rawCurrUpper === 'GBX' || rawCurr === 'GBp');
+          const priceCurrency = isPenceInput ? 'GBP' : (rawCurrUpper || 'EUR');
+          const currency = priceCurrency;
 
           let lastPrice = idxClose !== -1 ? this.parsePortfolioNumber(cells[idxClose]) : NaN;
+          if (!isNaN(lastPrice) && isPenceInput) {
+            lastPrice = lastPrice / 100.0;
+          }
           const marketVal = idxValue !== -1 ? this.parsePortfolioNumber(cells[idxValue]) : NaN;
           if ((isNaN(lastPrice) || lastPrice <= 0) && !isNaN(marketVal) && marketVal > 0) {
-            lastPrice = priceCurrency === 'GBp' ? (marketVal / shares) * 100 : (marketVal / shares);
+            lastPrice = marketVal / shares;
           }
           if (isNaN(lastPrice) || lastPrice < 0) lastPrice = 0;
 
@@ -1038,10 +1042,10 @@
             symbol,
             name: (idxName !== -1 && cells[idxName]) ? String(cells[idxName]).trim() : symbol,
             shares,
-            lastPrice,
+            lastPrice: Math.round(lastPrice * 10000) / 10000,
             priceCurrency,
             currency,
-            costBasis: !isNaN(costBasisRaw) ? Math.abs(costBasisRaw) : (!isNaN(avgPriceRaw) ? Math.abs(shares * (priceCurrency === 'GBp' ? avgPriceRaw / 100 : avgPriceRaw)) : undefined)
+            costBasis: !isNaN(costBasisRaw) ? Math.abs(costBasisRaw) : (!isNaN(avgPriceRaw) ? Math.abs(shares * (isPenceInput ? avgPriceRaw / 100 : avgPriceRaw)) : undefined)
           });
         }
 
@@ -1100,9 +1104,11 @@
 
         const rawCurr = idxCurr !== -1 ? String(cells[idxCurr] || '').trim() : '';
         let priceCurrency = 'EUR';
+        let isPenceInput = false;
         if (rawCurr) {
           const rawCurrUpper = rawCurr.toUpperCase();
-          priceCurrency = (rawCurrUpper === 'GBX' || rawCurr === 'GBp') ? 'GBp' : rawCurrUpper;
+          isPenceInput = (rawCurrUpper === 'GBX' || rawCurr === 'GBp');
+          priceCurrency = isPenceInput ? 'GBP' : rawCurrUpper;
         } else if (idxMarketVal !== -1 && headers[idxMarketVal].includes('usd')) {
           priceCurrency = 'USD';
         } else if (idxMarketVal !== -1 && headers[idxMarketVal].includes('czk')) {
@@ -1110,12 +1116,15 @@
         } else if (idxMarketVal !== -1 && headers[idxMarketVal].includes('gbp')) {
           priceCurrency = 'GBP';
         }
-        const currency = priceCurrency === 'GBp' ? 'GBP' : priceCurrency;
+        const currency = priceCurrency;
 
         let lastPrice = idxPrice !== -1 ? this.parsePortfolioNumber(cells[idxPrice]) : NaN;
+        if (!isNaN(lastPrice) && isPenceInput) {
+          lastPrice = lastPrice / 100.0;
+        }
         const marketVal = idxMarketVal !== -1 ? this.parsePortfolioNumber(cells[idxMarketVal]) : NaN;
         if ((isNaN(lastPrice) || lastPrice <= 0) && !isNaN(marketVal) && marketVal > 0) {
-          lastPrice = priceCurrency === 'GBp' ? (marketVal / shares) * 100 : (marketVal / shares);
+          lastPrice = marketVal / shares;
         }
         if (isNaN(lastPrice) || lastPrice < 0) lastPrice = 0;
 
@@ -1137,7 +1146,7 @@
           currency,
           costBasis: !isNaN(costBasisRaw)
             ? Math.abs(costBasisRaw)
-            : (!isNaN(avgPriceRaw) ? Math.abs(shares * (priceCurrency === 'GBp' ? avgPriceRaw / 100 : avgPriceRaw)) : undefined)
+            : (!isNaN(avgPriceRaw) ? Math.abs(shares * (isPenceInput ? avgPriceRaw / 100 : avgPriceRaw)) : undefined)
         });
       }
 

@@ -3,13 +3,11 @@
  * Part of Personal Finance Dashboard (PFD)
  *
  * Implements:
- * - Multi-currency conversion across CZK, EUR, USD, GBP, and London GBp (pence sterling)
+ * - Multi-currency conversion across 26 world currencies (EUR, USD, GBP, CZK, CHF, PLN, JPY, etc.)
  * - Configurable exchange rates with defaults:
  *     CZK/EUR = 25.0
  *     CZK/USD = 23.0
  *     CZK/GBP = 29.5
- *     GBp = 0.01 GBP = 0.295 CZK
- * - London Stock Exchange GBp pence reconciliation (1 GBp = 0.01 GBP)
  * - Live brokerage holding valuations (Main & Secondary Portfolio) with Unrealized P&L
  * - Net Worth aggregation (Liquid, Non-Liquid, Deposits, Total) in target currency
  * - Localized currency formatters with tabular alignment support
@@ -24,7 +22,6 @@
     EUR: 25.0,
     USD: 23.0,
     GBP: 29.5,
-    GBp: 0.295, // 1 GBp = 0.01 GBP
     CHF: 26.15,
     PLN: 5.72,
     HUF: 0.0615,
@@ -92,7 +89,7 @@
     if (typeof code !== 'string') return '';
     const trimmed = code.trim();
     if (!trimmed) return '';
-    return trimmed === 'GBp' ? 'GBp' : trimmed.toUpperCase();
+    return trimmed.toUpperCase();
   }
 
   function parsePositiveFinite(value) {
@@ -161,11 +158,6 @@
       const gbpOverride = parsePositiveFinite(customRates.CZK_GBP) ?? parsePositiveFinite(customRates.GBP);
       if (gbpOverride !== null) {
         merged.GBP = gbpOverride;
-        merged.GBp = merged.GBP / 100.0;
-      }
-      const gbpPenceOverride = parsePositiveFinite(customRates.GBp);
-      if (gbpPenceOverride !== null) {
-        merged.GBp = gbpPenceOverride;
       }
       merged.CZK = 1.0;
       _cachedRatesRef = customRates;
@@ -248,7 +240,6 @@
       result.EUR = result.EUR || DEFAULT_RATES.EUR;
       result.USD = result.USD || DEFAULT_RATES.USD;
       result.GBP = result.GBP || DEFAULT_RATES.GBP;
-      result.GBp = Math.round((result.GBP / 100.0) * 10000) / 10000;
       result.CZK = 1.0;
       result.CZK_EUR = result.EUR;
       result.CZK_USD = result.USD;
@@ -349,10 +340,10 @@
     },
 
     /**
-     * Convert an amount between any supported currency pair (CZK, EUR, USD, GBP, GBp).
+     * Convert an amount between any supported currency pair.
      * @param {number} amount
-     * @param {string} fromCurrency - 'CZK' | 'EUR' | 'USD' | 'GBP' | 'GBp'
-     * @param {string} toCurrency - 'CZK' | 'EUR' | 'USD' | 'GBP' | 'GBp'
+     * @param {string} fromCurrency
+     * @param {string} toCurrency
      * @param {Object} [customRates] - Optional custom exchange rates
      * @returns {number} Converted amount
      */
@@ -379,10 +370,6 @@
       let czkAmount = 0;
       if (from === 'CZK') {
         czkAmount = amount;
-      } else if (from === 'GBp') {
-        // Prefer explicit GBp rate if present; otherwise 100 GBp = 1 GBP
-        const rateGBp = getOwnRate('GBp') || ((getOwnRate('GBP') || 29.5) / 100.0);
-        czkAmount = amount * rateGBp;
       } else {
         const rate = getOwnRate(from);
         if (rate === null) {
@@ -396,9 +383,6 @@
       // Step 2: Convert base CZK to target currency
       if (to === 'CZK') {
         return czkAmount;
-      } else if (to === 'GBp') {
-        const rateGBp = getOwnRate('GBp') || ((getOwnRate('GBP') || 29.5) / 100.0);
-        return czkAmount / rateGBp;
       } else {
         const rate = getOwnRate(to);
         if (rate === null) {
@@ -410,8 +394,7 @@
     },
 
     /**
-     * Compute market value, cost basis, and unrealized P&L for a single IBKR holding in target currency.
-     * Accurately handles GBp (pence) prices vs GBP market values.
+     * Compute market value, cost basis, and unrealized P&L for a single brokerage holding in target currency.
      * @param {Object} holding
      * @param {string} [targetCurrency='CZK']
      * @param {Object} [customRates]
@@ -428,7 +411,7 @@
       const hasExplicitCurrency = typeof holding.currency === 'string' && holding.currency.trim().length > 0;
       const baseCurrency = hasExplicitCurrency
         ? (normalizeCurrencyCode(holding.currency) || 'CZK')
-        : (priceCurrency === 'GBp' ? 'GBP' : priceCurrency);
+        : priceCurrency;
 
       // Calculate market value and track the currency it is denominated in
       let marketValueRaw = 0;
@@ -436,10 +419,6 @@
       if (holding.marketValue !== undefined && holding.marketValue !== null && holding.marketValue !== '') {
         marketValueRaw = Number(holding.marketValue);
         marketValueCurrency = baseCurrency;
-      } else if (priceCurrency === 'GBp') {
-        // LSE pence: market value in GBP = shares * (lastPrice / 100)
-        marketValueRaw = shares * (lastPrice / 100.0);
-        marketValueCurrency = 'GBP';
       } else {
         marketValueRaw = shares * lastPrice;
         marketValueCurrency = priceCurrency;
@@ -453,13 +432,8 @@
         costBasisCurrency = baseCurrency;
       } else if (holding.avgPrice !== undefined && holding.avgPrice !== null && holding.avgPrice !== '') {
         const avgPrice = Number(holding.avgPrice);
-        if (priceCurrency === 'GBp') {
-          costBasisRaw = shares * (avgPrice / 100.0);
-          costBasisCurrency = 'GBP';
-        } else {
-          costBasisRaw = shares * avgPrice;
-          costBasisCurrency = priceCurrency;
-        }
+        costBasisRaw = shares * avgPrice;
+        costBasisCurrency = priceCurrency;
       }
 
       // Convert to target currency
@@ -582,11 +556,8 @@
           }
           if (Number(asset.shares) > 0 && Number(asset.lastPrice) > 0) {
             const pCurr = normalizeCurrencyCode(asset.priceCurrency || asset.holdingCurrency || 'USD') || 'USD';
-            const mvCurr = pCurr === 'GBp' ? 'GBP' : pCurr;
-            const mvInPriceCurr = pCurr === 'GBp'
-              ? Number(asset.shares) * (Number(asset.lastPrice) / 100.0)
-              : Number(asset.shares) * Number(asset.lastPrice);
-            liquidNonIbkrTotal += this.convertCurrency(mvInPriceCurr, mvCurr, currency, effectiveRates);
+            const mvInPriceCurr = Number(asset.shares) * Number(asset.lastPrice);
+            liquidNonIbkrTotal += this.convertCurrency(mvInPriceCurr, pCurr, currency, effectiveRates);
             continue;
           }
           let rawVal;
@@ -622,11 +593,8 @@
           if (!asset || typeof asset !== 'object') continue;
           if (Number(asset.shares) > 0 && Number(asset.lastPrice) > 0) {
             const pCurr = normalizeCurrencyCode(asset.priceCurrency || asset.holdingCurrency || 'USD') || 'USD';
-            const mvCurr = pCurr === 'GBp' ? 'GBP' : pCurr;
-            const mvInPriceCurr = pCurr === 'GBp'
-              ? Number(asset.shares) * (Number(asset.lastPrice) / 100.0)
-              : Number(asset.shares) * Number(asset.lastPrice);
-            nonLiquidTotal += this.convertCurrency(mvInPriceCurr, mvCurr, currency, effectiveRates);
+            const mvInPriceCurr = Number(asset.shares) * Number(asset.lastPrice);
+            nonLiquidTotal += this.convertCurrency(mvInPriceCurr, pCurr, currency, effectiveRates);
             continue;
           }
           let rawVal;
@@ -741,12 +709,11 @@
       if (opts.compact) {
         const abs = Math.abs(num);
         const sign = num < 0 ? '-' : '';
-        const displayCurr = rawCurr === 'GBp' ? 'p' : curr;
         if (abs >= 1e6) {
-          return `${sign}${(abs / 1e6).toFixed(2)}M ${displayCurr}`;
+          return `${sign}${(abs / 1e6).toFixed(2)}M ${curr}`;
         }
         if (abs >= 1e3) {
-          return `${sign}${(abs / 1e3).toFixed(1)}k ${displayCurr}`;
+          return `${sign}${(abs / 1e3).toFixed(1)}k ${curr}`;
         }
       }
 
@@ -759,9 +726,7 @@
       const sign = (num < 0 && !isEffectivelyZero) ? '-' : '';
       const formattedAmount = decPart ? `${sign}${formattedInt},${decPart}` : `${sign}${formattedInt}`;
 
-      if (rawCurr === 'GBp') {
-        return `${formattedAmount} p`;
-      } else if (curr === 'EUR') {
+      if (curr === 'EUR') {
         return `${formattedAmount} €`;
       } else if (curr === 'USD') {
         return `$ ${formattedAmount}`;

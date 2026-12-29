@@ -730,7 +730,6 @@
               EUR: def.EUR,
               USD: def.USD,
               GBP: def.GBP,
-              GBp: def.GBp,
               lastUpdated: new Date().toISOString().slice(0, 10),
               source: 'seed-default'
             }, this.state);
@@ -758,7 +757,6 @@
               EUR: Number(eur.toFixed(4)),
               USD: Number(usd.toFixed(4)),
               GBP: Number(gbp.toFixed(4)),
-              GBp: Number((gbp / 100).toFixed(6)),
               lastUpdated: todayIso,
               source: 'manual'
             }, this.state);
@@ -1500,7 +1498,7 @@
         { code: 'CZK', name: 'Czech Koruna' }
       ];
 
-      const fillSelect = (id, { includeGbpPence = false, withNames = false, defaultVal = null } = {}) => {
+      const fillSelect = (id, { withNames = false, defaultVal = null } = {}) => {
         const el = document.getElementById(id);
         if (!el) return;
         const prevVal = el.value || defaultVal;
@@ -1510,12 +1508,6 @@
           opt.value = c.code;
           opt.textContent = withNames ? `${c.code} — ${c.name}` : c.code;
           el.appendChild(opt);
-          if (includeGbpPence && c.code === 'GBP') {
-            const pOpt = document.createElement('option');
-            pOpt.value = 'GBp';
-            pOpt.textContent = 'GBp (pence)';
-            el.appendChild(pOpt);
-          }
         });
         if (prevVal) {
           this.ensureCurrencyOption(el, prevVal);
@@ -1524,7 +1516,7 @@
       };
 
       fillSelect('rec-currency', { defaultVal: 'EUR' });
-      fillSelect('asset-rsu-price-currency', { includeGbpPence: true, defaultVal: 'USD' });
+      fillSelect('asset-rsu-price-currency', { defaultVal: 'USD' });
       fillSelect('frw-main-currency', { withNames: true, defaultVal: 'EUR' });
       fillSelect('frw-sec-currency', { withNames: true, defaultVal: 'USD' });
     },
@@ -1866,7 +1858,7 @@
       if (!this.state) return;
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const Models = global.PFD.Models;
       const Recurring = global.PFD.Recurring;
 
@@ -2025,7 +2017,7 @@
       if (!this.state) return;
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const Models = global.PFD.Models;
       if (!Models || typeof Models.computeNetWorth !== 'function') return;
 
@@ -2113,7 +2105,7 @@
       if (!this.state) return;
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const Models = global.PFD.Models;
       const Assets = global.PFD.Assets;
       if (!Models || !Assets) return;
@@ -2768,17 +2760,16 @@
     resolveAssetCurrencyValue(selectId, otherInputId, fallback = 'EUR') {
       const sel = document.getElementById(selectId);
       const otherInput = document.getElementById(otherInputId);
-      const safeFallback = (fallback === 'GBp' || /^[A-Z]{3}$/.test(String(fallback || ''))) ? fallback : 'EUR';
+      const safeFallback = /^[A-Z]{3}$/.test(String(fallback || '').toUpperCase()) ? String(fallback).toUpperCase() : 'EUR';
       if (!sel) return safeFallback;
       if (sel.value === '__other__') {
         const raw = (otherInput?.value || '').trim();
         if (!raw) return safeFallback;
-        if (raw === 'GBp') return 'GBp';
         const upper = raw.toUpperCase();
         return /^[A-Z]{3}$/.test(upper) ? upper : safeFallback;
       }
-      const val = String(sel.value || '').trim();
-      if (val === 'GBp' || /^[A-Z]{3}$/.test(val)) return val;
+      const val = String(sel.value || '').trim().toUpperCase();
+      if (/^[A-Z]{3}$/.test(val)) return val;
       return safeFallback;
     },
 
@@ -3146,14 +3137,14 @@
 
       const shares = Math.max(0, parseFloat(sharesInput.value) || 0);
       const lastPrice = Math.max(0, parseFloat(priceInput.value) || 0);
-      const priceCurr = pCurrInput ? pCurrInput.value : 'USD';
-      const holdingCurr = priceCurr === 'GBp' ? 'GBP' : priceCurr;
+      const priceCurr = (pCurrInput ? pCurrInput.value : 'USD').toUpperCase();
+      const holdingCurr = priceCurr;
       const assetCurr = this.resolveAssetCurrencyValue('asset-currency', 'asset-currency-other', this.state?.settings?.currency || 'EUR');
       const Models = global.PFD.Models;
       const rates = this.state?.exchangeRates;
 
       if (shares > 0) {
-        const mvNative = priceCurr === 'GBp' ? shares * (lastPrice / 100.0) : shares * lastPrice;
+        const mvNative = shares * lastPrice;
         const valTarget = Models ? Models.convertCurrency(mvNative, holdingCurr, assetCurr, rates) : mvNative;
         if (valInput) valInput.value = (Math.round(valTarget * 100) / 100).toFixed(2);
         const nativeFormatted = Models ? Models.formatCurrency(mvNative, holdingCurr) : `${mvNative.toFixed(2)} ${holdingCurr}`;
@@ -3294,13 +3285,13 @@
             const priceCurrOther = document.getElementById('asset-holding-price-currency-other');
             if (priceCurrSel && priceCurrSel.value === '__other__') {
               const rawC = (priceCurrOther?.value || '').trim();
-              if (rawC !== 'GBp' && !/^[A-Za-z]{3}$/.test(rawC)) {
-                this.showToast('Please enter a valid 3-letter currency code (e.g. EUR, USD, GBP, GBp).', 'warning', 2500);
+              if (!/^[A-Za-z]{3}$/.test(rawC)) {
+                this.showToast('Please enter a valid 3-letter currency code (e.g. EUR, USD, GBP).', 'warning', 2500);
                 return;
               }
             }
             const priceCurr = this.resolveAssetCurrencyValue('asset-holding-price-currency', 'asset-holding-price-currency-other', defaultMainCurr);
-            const baseCurr = priceCurr === 'GBp' ? 'GBP' : priceCurr;
+            const baseCurr = priceCurr;
             const symbolVal = (document.getElementById('asset-holding-symbol')?.value || '').toUpperCase().trim();
             const sharesRaw = parseFloat(document.getElementById('asset-holding-shares')?.value);
             const lastPriceRaw = parseFloat(document.getElementById('asset-holding-last-price')?.value);
@@ -3358,7 +3349,7 @@
           const stdCurrOther = document.getElementById('asset-currency-other');
           if (stdCurrSel && stdCurrSel.value === '__other__') {
             const rawC = (stdCurrOther?.value || '').trim();
-            if (rawC !== 'GBp' && !/^[A-Za-z]{3}$/.test(rawC)) {
+            if (!/^[A-Za-z]{3}$/.test(rawC)) {
               this.showToast('Please enter a valid 3-letter currency code (e.g. EUR, USD, GBP).', 'warning', 2500);
               return;
             }
@@ -3519,7 +3510,7 @@
     renderProjectionsCard(updateSliderElements = true) {
       if (!this.state) return;
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const Projections = global.PFD.Projections;
       const Charts = global.PFD.Charts;
       if (!Projections) return;
@@ -3972,7 +3963,7 @@
       if (!Recurring || typeof Recurring.generateSuggestions !== 'function') return;
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const suggestions = Recurring.generateSuggestions(this.state.transactions || [], this.state);
 
       if (countBadge) {
@@ -4056,7 +4047,7 @@
 
       const items = this.state.recurring || [];
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
       const Models = global.PFD.Models;
       const Recurring = global.PFD.Recurring;
 
@@ -5691,7 +5682,7 @@
       if (!this.state || !global.PFD.Habits) return;
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
-      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      const rates = this.state.exchangeRates || { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
 
       const report = global.PFD.Habits.evaluateHealth(
         this.state.transactions || [],
@@ -5960,7 +5951,7 @@
       if (btnExport) {
         btnExport.addEventListener('click', () => {
           if (global.PFD.Storage) {
-            global.PFD.Storage.exportJSON();
+            global.PFD.Storage.exportJSON(this.state);
             this.showToast('Application state exported as JSON backup.', 'success');
           }
         });

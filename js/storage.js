@@ -309,12 +309,10 @@
         const eur = parsePositiveRate(seedRates.EUR) ?? parsePositiveRate(seedRates.CZK_EUR) ?? 25.0;
         const usd = parsePositiveRate(seedRates.USD) ?? parsePositiveRate(seedRates.CZK_USD) ?? 23.0;
         const gbp = parsePositiveRate(seedRates.GBP) ?? parsePositiveRate(seedRates.CZK_GBP) ?? 29.5;
-        const gbpPence = parsePositiveRate(seedRates.GBp) ?? Math.round((gbp / 100.0) * 10000) / 10000;
         state.exchangeRates = Object.assign(extractExtraRates(seedRates), {
           EUR: eur,
           USD: usd,
           GBP: gbp,
-          GBp: gbpPence,
           CZK: 1.0,
           CZK_EUR: eur,
           CZK_USD: usd,
@@ -324,6 +322,10 @@
         });
         mutated = true;
       } else {
+        if (Object.prototype.hasOwnProperty.call(state.exchangeRates, 'GBp')) {
+          delete state.exchangeRates.GBp;
+          mutated = true;
+        }
         if (!state.exchangeRates.lastUpdated) {
           state.exchangeRates.lastUpdated = new Date().toISOString().slice(0, 10);
           mutated = true;
@@ -332,6 +334,10 @@
           state.exchangeRates.source = 'Default Baseline';
           mutated = true;
         }
+      }
+      if (state.settings && state.settings.rates && Object.prototype.hasOwnProperty.call(state.settings.rates, 'GBp')) {
+        delete state.settings.rates.GBp;
+        mutated = true;
       }
 
       // Ensure asset category arrays and brokerage container exist
@@ -371,6 +377,23 @@
             mutated = true;
           }
           seenHoldingIds.add(String(h.id).toLowerCase());
+          // Migrate legacy GBp/GBX pence holdings cleanly into GBP pounds
+          const pCurrRaw = typeof h.priceCurrency === 'string' ? h.priceCurrency.trim() : '';
+          const cCurrRaw = typeof h.currency === 'string' ? h.currency.trim() : '';
+          if (pCurrRaw === 'GBp' || pCurrRaw.toUpperCase() === 'GBX') {
+            if (typeof h.lastPrice === 'number' && Number.isFinite(h.lastPrice)) {
+              h.lastPrice = Math.round((h.lastPrice / 100.0) * 10000) / 10000;
+            }
+            if (typeof h.avgPrice === 'number' && Number.isFinite(h.avgPrice)) {
+              h.avgPrice = Math.round((h.avgPrice / 100.0) * 10000) / 10000;
+            }
+            h.priceCurrency = 'GBP';
+            mutated = true;
+          }
+          if (cCurrRaw === 'GBp' || cCurrRaw.toUpperCase() === 'GBX') {
+            h.currency = 'GBP';
+            mutated = true;
+          }
         });
       });
 
@@ -522,12 +545,10 @@
       const eur = parsePositiveRate(base.EUR) ?? parsePositiveRate(base.CZK_EUR) ?? 25.0;
       const usd = parsePositiveRate(base.USD) ?? parsePositiveRate(base.CZK_USD) ?? 23.0;
       const gbp = parsePositiveRate(base.GBP) ?? parsePositiveRate(base.CZK_GBP) ?? 29.5;
-      const gbpPence = parsePositiveRate(base.GBp) ?? Math.round((gbp / 100.0) * 10000) / 10000;
       return Object.assign(extra, {
         EUR: eur,
         USD: usd,
         GBP: gbp,
-        GBp: gbpPence,
         CZK: 1.0,
         CZK_EUR: eur,
         CZK_USD: usd,
@@ -559,10 +580,6 @@
       const usd = parsePositiveRate(newRates.USD) ?? parsePositiveRate(newRates.CZK_USD) ?? current.USD ?? 23.0;
       const newGbp = parsePositiveRate(newRates.GBP) ?? parsePositiveRate(newRates.CZK_GBP);
       const gbp = newGbp ?? current.GBP ?? 29.5;
-      const explicitGbpPence = parsePositiveRate(newRates.GBp);
-      const gbpPence = explicitGbpPence !== null
-        ? explicitGbpPence
-        : (newGbp !== null ? Math.round((gbp / 100.0) * 10000) / 10000 : (current.GBp || Math.round((gbp / 100.0) * 10000) / 10000));
       const lastUpdated = (typeof newRates.lastUpdated === 'string' && newRates.lastUpdated) || new Date().toISOString().split('T')[0];
       const source = (typeof newRates.source === 'string' && newRates.source) || current.source || 'Manual / Custom';
 
@@ -571,7 +588,6 @@
         EUR: eur,
         USD: usd,
         GBP: gbp,
-        GBp: gbpPence,
         CZK: 1.0,
         CZK_EUR: eur,
         CZK_USD: usd,
@@ -709,10 +725,11 @@
 
     /**
      * Export application state as JSON string and trigger browser file download.
+     * @param {Object} [stateOverride] - Optional live state object to export directly
      * @returns {string} Serialized JSON
      */
-    exportJSON() {
-      const state = this.loadState();
+    exportJSON(stateOverride = null) {
+      const state = (stateOverride && typeof stateOverride === 'object') ? stateOverride : this.loadState();
       const jsonStr = JSON.stringify(state, null, 2);
 
       // In browser, trigger download
@@ -727,7 +744,9 @@
           document.body.appendChild(a);
           a.click();
           document.body.removeChild(a);
-          URL.revokeObjectURL(url);
+          setTimeout(() => {
+            try { URL.revokeObjectURL(url); } catch (_) {}
+          }, 1000);
         } catch (e) {
           console.warn('Unable to trigger automatic download:', e);
         }

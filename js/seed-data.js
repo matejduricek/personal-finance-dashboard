@@ -17,7 +17,6 @@
       EUR: 25.0,
       USD: 23.0,
       GBP: 29.5,
-      GBp: 0.295,
       CZK: 1,
       CZK_EUR: 25.0,
       CZK_USD: 23.0,
@@ -38,8 +37,7 @@
         CZK_GBP: 29.5,
         EUR: 25.0,
         USD: 23.0,
-        GBP: 29.5,
-        GBp: 0.295
+        GBP: 29.5
       },
       projections: {
         annualReturnRate: 0.07,

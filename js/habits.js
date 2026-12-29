@@ -170,7 +170,7 @@
     const rates = options.rates ||
       (budgetOrState && budgetOrState.exchangeRates) ||
       (global.PFD.state && global.PFD.state.exchangeRates) ||
-      { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5, 'GBp': 0.295 };
+      { 'EUR': 25.0, 'USD': 23.0, 'GBP': 29.5 };
 
     const activeCurrency = options.currency ||
       (budgetOrState && budgetOrState.settings && budgetOrState.settings.currency) ||

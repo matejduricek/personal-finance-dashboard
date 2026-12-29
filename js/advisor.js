@@ -789,7 +789,12 @@
             : null;
         }
 
-        const cleanCurrency = typeof liveCurrency === 'string' && liveCurrency.trim() ? liveCurrency.trim().toUpperCase() : null;
+        const rawLiveCurr = typeof liveCurrency === 'string' && liveCurrency.trim() ? liveCurrency.trim() : null;
+        const isLivePence = rawLiveCurr === 'GBp' || (rawLiveCurr && rawLiveCurr.toUpperCase() === 'GBX');
+        if (isLivePence && resolvedPrice != null) {
+          resolvedPrice = Math.round((resolvedPrice / 100.0) * 10000) / 10000;
+        }
+        const cleanCurrency = isLivePence ? 'GBP' : (rawLiveCurr ? rawLiveCurr.toUpperCase() : null);
         const resolvedCurrency = cleanCurrency || base.priceCurrency || base.currency || 'EUR';
 
         const enriched = Object.assign({}, base, {
@@ -869,7 +874,6 @@
     EUR: 25.0,
     USD: 23.0,
     GBP: 29.5,
-    GBp: 0.295,
     CHF: 26.15,
     PLN: 5.72,
     HUF: 0.0615,
@@ -899,10 +903,8 @@
    */
   function _convertToCurrency(rawAmt, fromCurrency, toCurrency, rates) {
     const abs = Math.abs(Number(rawAmt) || 0);
-    const rawFrom = String(fromCurrency || 'CZK').trim();
-    const rawTo = String(toCurrency || 'CZK').trim();
-    const from = rawFrom === 'GBp' ? 'GBp' : rawFrom.toUpperCase();
-    const to = rawTo === 'GBp' ? 'GBp' : rawTo.toUpperCase();
+    const from = String(fromCurrency || 'CZK').trim().toUpperCase();
+    const to = String(toCurrency || 'CZK').trim().toUpperCase();
     if (from === to) return abs;
 
     const Models = (global.PFD && global.PFD.Models) || null;
@@ -1950,11 +1952,11 @@
         let valCZK = 0;
         const rawVal = Number(h.marketValue ?? h.value ?? 0);
         if (rawVal > 0) {
-          const curr = h.priceCurrency === 'GBp' && h.marketValue === undefined ? 'GBP' : (h.currency || 'CZK');
+          const curr = h.currency || 'CZK';
           valCZK = _convertToCurrency(rawVal, curr, 'CZK', rates);
         } else if (Number(h.shares) > 0 && Number(h.lastPrice || h.avgPrice) > 0) {
           const p = Number(h.lastPrice || h.avgPrice);
-          const mv = h.priceCurrency === 'GBp' ? (Number(h.shares) * p) / 100 : Number(h.shares) * p;
+          const mv = Number(h.shares) * p;
           valCZK = _convertToCurrency(mv, h.currency || 'EUR', 'CZK', rates);
         }
         if (valCZK <= 0) continue;
@@ -2485,19 +2487,12 @@
       }
 
       const rawAmt = Math.abs(Number(tx.amount) || 0);
-      const rawTxCurr = String(tx.currency || 'CZK').trim();
-      const txCurr = rawTxCurr === 'GBp' ? 'GBp' : rawTxCurr.toUpperCase();
+      const txCurr = String(tx.currency || 'CZK').trim().toUpperCase();
 
       const amountTarget = _round2(_convertToCurrency(rawAmt, txCurr, targetCurrency, rates));
       const amountCZK = _round2(_convertToCurrency(rawAmt, txCurr, 'CZK', rates));
 
-      let amountQuote = 0;
-      if (quoteCurrency === 'GBp') {
-        const amtGBP = _convertToCurrency(rawAmt, txCurr, 'GBP', rates);
-        amountQuote = _round2(amtGBP * 100);
-      } else {
-        amountQuote = _round2(_convertToCurrency(rawAmt, txCurr, quoteCurrency, rates));
-      }
+      const amountQuote = _round2(_convertToCurrency(rawAmt, txCurr, quoteCurrency, rates));
 
       let sharesAcquired = null;
       if (purchasePrice != null && purchasePrice > 0) {
@@ -2591,11 +2586,7 @@
         marketDeltaPct = _round2(((currentMarketPrice - t.purchasePrice) / t.purchasePrice) * 100);
         if (t.sharesAcquired != null) {
           unrealizedGainQuote = _round2(t.sharesAcquired * (currentMarketPrice - t.purchasePrice));
-          if (quoteCurr === 'GBp') {
-            unrealizedGainTarget = _round2(_convertSignedCurrency(unrealizedGainQuote / 100, 'GBP', targetCurrency, rates));
-          } else {
-            unrealizedGainTarget = _round2(_convertSignedCurrency(unrealizedGainQuote, quoteCurr, targetCurrency, rates));
-          }
+          unrealizedGainTarget = _round2(_convertSignedCurrency(unrealizedGainQuote, quoteCurr, targetCurrency, rates));
         }
         if (marketDelta > 0.001) {
           performanceStatus = 'gain';
@@ -2707,11 +2698,7 @@
         te.costVsMarketDeltaPct = _round2(((te.currentMarketPrice - te.weightedAverageCostBasis) / te.weightedAverageCostBasis) * 100);
         if (te.totalSharesAcquired > 0) {
           const uq = (te.currentMarketPrice - te.weightedAverageCostBasis) * te.totalSharesAcquired;
-          if (te.quoteCurrency === 'GBp') {
-            te.unrealizedGainTarget = _round2(_convertSignedCurrency(uq / 100, 'GBP', targetCurrency, rates));
-          } else {
-            te.unrealizedGainTarget = _round2(_convertSignedCurrency(uq, te.quoteCurrency, targetCurrency, rates));
-          }
+          te.unrealizedGainTarget = _round2(_convertSignedCurrency(uq, te.quoteCurrency, targetCurrency, rates));
         }
       }
     }
@@ -2897,16 +2884,14 @@
 
     function _resolveHoldingValue(h, symbol) {
       if (typeof h.marketValue === 'number' && h.marketValue > 0) {
-        const rawCurr = String(h.currency || 'CZK').trim();
-        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
+        const hCurr = String(h.currency || 'CZK').trim().toUpperCase();
         return {
           target: _round2(_convertToCurrency(h.marketValue, hCurr, targetCurrency, rates)),
           czk: _round2(_convertToCurrency(h.marketValue, hCurr, 'CZK', rates))
         };
       }
       if (typeof h.value === 'number' && h.value > 0) {
-        const rawCurr = String(h.currency || 'CZK').trim();
-        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
+        const hCurr = String(h.currency || 'CZK').trim().toUpperCase();
         return {
           target: _round2(_convertToCurrency(h.value, hCurr, targetCurrency, rates)),
           czk: _round2(_convertToCurrency(h.value, hCurr, 'CZK', rates))
@@ -2914,15 +2899,11 @@
       }
       if (typeof h.shares === 'number' && h.shares > 0) {
         const p = Number(h.lastPrice ?? h.avgPrice ?? 0);
-        const rawCurr = String(h.currency || 'EUR').trim();
-        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
-        const rawPCurr = String(h.priceCurrency || rawCurr || 'EUR').trim();
-        const pCurr = rawPCurr === 'GBp' ? 'GBp' : rawPCurr.toUpperCase();
-        const totalVal = pCurr === 'GBp' ? (h.shares * p) / 100 : h.shares * p;
-        const valCurr = pCurr === 'GBp' ? 'GBP' : hCurr;
+        const hCurr = String(h.currency || h.priceCurrency || 'EUR').trim().toUpperCase();
+        const totalVal = h.shares * p;
         return {
-          target: _round2(_convertToCurrency(totalVal, valCurr, targetCurrency, rates)),
-          czk: _round2(_convertToCurrency(totalVal, valCurr, 'CZK', rates))
+          target: _round2(_convertToCurrency(totalVal, hCurr, targetCurrency, rates)),
+          czk: _round2(_convertToCurrency(totalVal, hCurr, 'CZK', rates))
         };
       }
       return { target: 0, czk: 0 };
@@ -4028,30 +4009,18 @@
   };
 
   /**
-   * Convert a signed amount between currencies, supporting GBp pence.
+   * Convert a signed amount between currencies.
    */
   function _convertSignedCurrency(amount, fromCurrency, toCurrency, rates) {
     const num = Number(amount);
     if (!Number.isFinite(num) || num === 0) return 0;
     const sign = num < 0 ? -1 : 1;
-    const fromRaw = String(fromCurrency || 'CZK').trim();
-    const toRaw = String(toCurrency || 'CZK').trim();
-    if (fromRaw === toRaw) return num;
+    const fromNorm = String(fromCurrency || 'CZK').trim().toUpperCase();
+    const toNorm = String(toCurrency || 'CZK').trim().toUpperCase();
+    if (fromNorm === toNorm) return num;
 
     const r = (rates && typeof rates === 'object') ? rates : DEFAULT_EXCHANGE_RATES;
-    const gbpRate = (typeof r.GBP === 'number' && r.GBP > 0) ? r.GBP : DEFAULT_EXCHANGE_RATES.GBP;
-
-    let normalizedAmt = Math.abs(num);
-    let fromNorm = fromRaw;
-    if (fromRaw === 'GBp') {
-      normalizedAmt = normalizedAmt / 100.0;
-      fromNorm = 'GBP';
-    }
-
-    const converted = _convertToCurrency(normalizedAmt, fromNorm, toRaw === 'GBp' ? 'GBP' : toRaw, r);
-    if (toRaw === 'GBp') {
-      return sign * converted * 100.0;
-    }
+    const converted = _convertToCurrency(Math.abs(num), fromNorm, toNorm, r);
     return sign * converted;
   }
 
@@ -4276,9 +4245,9 @@
       if (item.isVirtual || (item.id && String(item.id).startsWith('ibkr_'))) continue;
       let valCZK = toCZK(Number(item.value) || 0, item.currency || 'CZK');
       if (item.isRsu && Number(item.shares) > 0 && Number(item.lastPrice) > 0) {
-        const pCurr = String(item.priceCurrency || item.holdingCurrency || 'USD').trim();
-        const bCurr = String(item.holdingCurrency || (pCurr === 'GBp' ? 'GBP' : pCurr)).trim();
-        const mvNative = pCurr === 'GBp' ? Number(item.shares) * (Number(item.lastPrice) / 100.0) : Number(item.shares) * Number(item.lastPrice);
+        const pCurr = String(item.priceCurrency || item.holdingCurrency || 'USD').trim().toUpperCase();
+        const bCurr = String(item.holdingCurrency || pCurr).trim().toUpperCase();
+        const mvNative = Number(item.shares) * Number(item.lastPrice);
         valCZK = toCZK(mvNative, bCurr);
       }
       if (valCZK <= 0) continue;
@@ -4328,12 +4297,8 @@
         } else {
           const shares = Number(h.shares || h.position || 0);
           const price = Number(h.lastPrice || 0);
-          if (priceCurr === 'GBp') {
-            mvBase = shares * (price / 100.0);
-            valCurr = 'GBP';
-          } else {
-            mvBase = shares * price;
-          }
+          mvBase = shares * price;
+          valCurr = priceCurr.toUpperCase();
         }
         const valCZK = toCZK(mvBase, valCurr);
         if (valCZK <= 0) continue;
@@ -4363,9 +4328,9 @@
       if (!item || typeof item !== 'object') continue;
       let valCZK = toCZK(Number(item.value) || 0, item.currency || 'CZK');
       if (Number(item.shares) > 0 && Number(item.lastPrice) > 0) {
-        const pCurr = String(item.priceCurrency || item.holdingCurrency || item.currency || 'USD').trim();
-        const bCurr = String(item.holdingCurrency || (pCurr === 'GBp' ? 'GBP' : pCurr)).trim();
-        const mvNative = pCurr === 'GBp' ? Number(item.shares) * (Number(item.lastPrice) / 100.0) : Number(item.shares) * Number(item.lastPrice);
+        const pCurr = String(item.priceCurrency || item.holdingCurrency || item.currency || 'USD').trim().toUpperCase();
+        const bCurr = String(item.holdingCurrency || pCurr).trim().toUpperCase();
+        const mvNative = Number(item.shares) * Number(item.lastPrice);
         valCZK = toCZK(mvNative, bCurr);
       }
       if (valCZK <= 0) continue;

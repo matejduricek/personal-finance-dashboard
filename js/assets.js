@@ -9,7 +9,6 @@
  *   - Rental Deposits
  *   - Real Estate
  *   - Brokerage Holdings (Main Account, Secondary Portfolio, Custom Accounts)
- * - Accurate LSE GBp pence reconciliation (1 GBp = 0.01 GBP)
  * - CRUD operations for general assets and brokerage/RSU holdings
  * - Computes live valuations, unrealized P&L, and Net Worth breakdown in active currency
  * - LocalStorage atomic persistence under pfd_public_state_v1
@@ -163,7 +162,7 @@
     const raw = rates || (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
     const eff = Models && typeof Models.getRates === 'function' ? Models.getRates(raw) : raw;
     if (!eff || typeof eff !== 'object') return 'default';
-    return `${eff.EUR}|${eff.USD}|${eff.GBP}|${eff.GBp}|${eff.CHF}|${eff.PLN}|${eff.JPY}|${eff.CAD}|${eff.AUD}`;
+    return `${eff.EUR}|${eff.USD}|${eff.GBP}|${eff.CHF}|${eff.PLN}|${eff.JPY}|${eff.CAD}|${eff.AUD}`;
   }
 
   const Assets = {
@@ -482,30 +481,25 @@
       const defaultQuote = this.getDefaultStockQuote(symbol);
       const shares = Math.max(0, Number(asset?.shares !== undefined ? asset.shares : (asset?.position || 0)));
       const lastPrice = Number(asset?.lastPrice) > 0 ? Number(asset.lastPrice) : defaultQuote.price;
-      const priceCurrency = String(asset?.priceCurrency || asset?.holdingCurrency || defaultQuote.currency || 'USD').trim();
-      const holdingCurrency = String(asset?.holdingCurrency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+      const priceCurrency = String(asset?.priceCurrency || asset?.holdingCurrency || defaultQuote.currency || 'USD').toUpperCase().trim();
+      const holdingCurrency = String(asset?.holdingCurrency || priceCurrency).toUpperCase().trim();
       const assetCurr = String(asset?.currency || 'CZK').toUpperCase().trim();
 
       const Models = global.PFD?.Models;
-      const effectiveRates = Models ? Models.getRates(rates || resolveState()?.exchangeRates) : { CZK: 1, EUR: 25.0, USD: 23.0, GBP: 29.5, GBp: 0.295 };
+      const effectiveRates = Models ? Models.getRates(rates || resolveState()?.exchangeRates) : { CZK: 1, EUR: 25.0, USD: 23.0, GBP: 29.5 };
 
-      let marketValueNative = 0;
-      if (priceCurrency === 'GBp') {
-        marketValueNative = shares * (lastPrice / 100.0);
-      } else {
-        marketValueNative = shares * lastPrice;
-      }
+      const marketValueNative = shares * lastPrice;
 
       let costBasisNative = marketValueNative;
       if (asset?.costBasis !== undefined && asset?.costBasis !== null && asset?.costBasis !== '') {
         costBasisNative = Number(asset.costBasis);
       } else if (asset?.avgPrice !== undefined && asset?.avgPrice !== null && asset?.avgPrice !== '') {
         const avgPrice = Number(asset.avgPrice);
-        costBasisNative = priceCurrency === 'GBp' ? shares * (avgPrice / 100.0) : shares * avgPrice;
+        costBasisNative = shares * avgPrice;
       }
 
       const avgPrice = shares > 0
-        ? (priceCurrency === 'GBp' ? (costBasisNative / shares) * 100.0 : costBasisNative / shares)
+        ? costBasisNative / shares
         : lastPrice;
       const unrealizedPnLNative = marketValueNative - costBasisNative;
       const pnlPercent = costBasisNative > 0 ? (unrealizedPnLNative / costBasisNative) * 100.0 : 0;
@@ -889,29 +883,19 @@
         const name = holding.name || symbol;
         const shares = Number(holding.shares || holding.position || 0);
         const lastPrice = Number(holding.lastPrice || 0);
-        const priceCurrency = (holding.priceCurrency || holding.currency || 'EUR').trim();
-        const currency = (holding.currency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+        const priceCurrency = (holding.priceCurrency || holding.currency || 'EUR').toUpperCase().trim();
+        const currency = (holding.currency || priceCurrency).toUpperCase().trim();
 
         // Calculate holding values in native base currency
-        let marketValueInBase = 0;
-        if (holding.marketValue !== undefined && holding.marketValue !== null) {
-          marketValueInBase = Number(holding.marketValue);
-        } else if (priceCurrency === 'GBp') {
-          marketValueInBase = shares * (lastPrice / 100.0);
-        } else {
-          marketValueInBase = shares * lastPrice;
-        }
+        const marketValueInBase = (holding.marketValue !== undefined && holding.marketValue !== null)
+          ? Number(holding.marketValue)
+          : shares * lastPrice;
 
         let costBasisInBase = 0;
         if (holding.costBasis !== undefined && holding.costBasis !== null) {
           costBasisInBase = Number(holding.costBasis);
         } else if (holding.avgPrice !== undefined && holding.avgPrice !== null) {
-          const avgPrice = Number(holding.avgPrice);
-          if (priceCurrency === 'GBp') {
-            costBasisInBase = shares * (avgPrice / 100.0);
-          } else {
-            costBasisInBase = shares * avgPrice;
-          }
+          costBasisInBase = shares * Number(holding.avgPrice);
         } else {
           costBasisInBase = marketValueInBase;
         }
@@ -941,7 +925,7 @@
           lastPrice,
           priceCurrency,
           currency,
-          avgPrice: Number(holding.avgPrice || (shares > 0 ? (priceCurrency === 'GBp' ? (costBasisInBase / shares) * 100 : costBasisInBase / shares) : lastPrice)),
+          avgPrice: Number(holding.avgPrice || (shares > 0 ? costBasisInBase / shares : lastPrice)),
           dailyPnL: Number(holding.dailyPnL || 0),
           costBasisNative: costBasisInBase,
           marketValueNative: marketValueInBase,
@@ -1067,8 +1051,8 @@
         const name = asset.securityName || defaultQuote.name || asset.name || symbol;
         const shares = Math.max(0, Number(asset.shares || asset.position || 0));
         const lastPrice = Number(asset.lastPrice) > 0 ? Number(asset.lastPrice) : defaultQuote.price;
-        const priceCurrency = String(asset.priceCurrency || asset.holdingCurrency || defaultQuote.currency || 'USD').trim();
-        const currency = String(asset.holdingCurrency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+        const priceCurrency = String(asset.priceCurrency || asset.holdingCurrency || defaultQuote.currency || 'USD').toUpperCase().trim();
+        const currency = String(asset.holdingCurrency || priceCurrency).toUpperCase().trim();
 
         let marketValueInBase = 0;
         let costBasisInBase = 0;
@@ -1295,9 +1279,7 @@
           const prevPrice = Number(asset.lastPrice || quote.price);
           asset.lastPrice = quote.price;
           if (Number(asset.shares) > 0) {
-            const pCurr = String(asset.priceCurrency || quote.currency || 'USD').trim();
-            const priceDiff = pCurr === 'GBp' ? (quote.price - prevPrice) / 100.0 : (quote.price - prevPrice);
-            asset.dailyPnL = Math.round(Number(asset.shares) * priceDiff * 100) / 100;
+            asset.dailyPnL = Math.round(Number(asset.shares) * (quote.price - prevPrice) * 100) / 100;
           }
         }
 
@@ -1414,12 +1396,11 @@
         if (quote && Number(quote.price) > 0) {
           const prevPrice = Number(holding.lastPrice || quote.price);
           holding.lastPrice = quote.price;
-          const pCurr = String(holding.priceCurrency || holding.currency || 'EUR').trim();
-          const mvNative = pCurr === 'GBp' ? shares * (quote.price / 100.0) : shares * quote.price;
+          const mvNative = shares * quote.price;
           const cbNative = holding.costBasis !== undefined && holding.costBasis !== null ? Number(holding.costBasis) : mvNative;
           holding.marketValue = Math.round(mvNative * 100) / 100;
           holding.unrealizedPnL = Math.round((mvNative - cbNative) * 100) / 100;
-          holding.dailyPnL = Math.round((pCurr === 'GBp' ? shares * ((quote.price - prevPrice) / 100.0) : shares * (quote.price - prevPrice)) * 100) / 100;
+          holding.dailyPnL = Math.round(shares * (quote.price - prevPrice) * 100) / 100;
         }
         holding.lastPriceUpdated = today;
         updatedAssets.push(holding);
@@ -1439,9 +1420,7 @@
           const prevPrice = Number(asset.lastPrice || quote.price);
           asset.lastPrice = quote.price;
           if (Number(asset.shares) > 0) {
-            const pCurr = String(asset.priceCurrency || quote.currency || 'USD').trim();
-            const priceDiff = pCurr === 'GBp' ? (quote.price - prevPrice) / 100.0 : (quote.price - prevPrice);
-            asset.dailyPnL = Math.round(Number(asset.shares) * priceDiff * 100) / 100;
+            asset.dailyPnL = Math.round(Number(asset.shares) * (quote.price - prevPrice) * 100) / 100;
           }
         }
 
@@ -1516,8 +1495,8 @@
       const lastPrice = updates.lastPrice !== undefined && Number(updates.lastPrice) > 0
         ? Math.abs(parseFloat(updates.lastPrice))
         : (Number(asset.lastPrice) > 0 ? Number(asset.lastPrice) : defaultQuote.price);
-      const priceCurrency = String(updates.priceCurrency || asset.priceCurrency || defaultQuote.currency || 'USD').trim();
-      const holdingCurrency = String(updates.holdingCurrency || updates.currency || asset.holdingCurrency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+      const priceCurrency = String(updates.priceCurrency || asset.priceCurrency || defaultQuote.currency || 'USD').toUpperCase().trim();
+      const holdingCurrency = String(updates.holdingCurrency || updates.currency || asset.holdingCurrency || priceCurrency).toUpperCase().trim();
 
       let targetCat = currentCat;
       let rsuType = asset.rsuType || (currentCat === 'nonLiquid' ? 'unvested' : 'vested');
@@ -1558,7 +1537,7 @@
       } else if (updates.avgPrice !== undefined && updates.avgPrice !== null && updates.avgPrice !== '') {
         const avgP = Math.abs(parseFloat(updates.avgPrice) || 0);
         updated.avgPrice = avgP;
-        updated.costBasis = priceCurrency === 'GBp' ? shares * (avgP / 100.0) : shares * avgP;
+        updated.costBasis = shares * avgP;
       }
 
       if (shares > 0) {
@@ -1644,9 +1623,7 @@
           updates.avgPrice = null;
         } else if (existingShares > 0 && found.asset.costBasis !== null && found.asset.costBasis !== undefined) {
           const priceForNewShares = Number(options.lastPrice || found.asset.lastPrice || 0);
-          const pCurr = options.priceCurrency || found.asset.priceCurrency || 'USD';
-          const addedCost = pCurr === 'GBp' ? added * (priceForNewShares / 100.0) : added * priceForNewShares;
-          updates.costBasis = Number(found.asset.costBasis) + addedCost;
+          updates.costBasis = Number(found.asset.costBasis) + (added * priceForNewShares);
         }
       }
 
@@ -1896,8 +1873,8 @@
         newAsset.securityName = String(assetData.securityName || this.getDefaultStockQuote(newAsset.symbol).name).trim();
         newAsset.shares = Math.max(0, parseFloat(assetData.shares || assetData.position) || 0);
         newAsset.lastPrice = Math.abs(parseFloat(assetData.lastPrice) || this.getDefaultStockQuote(newAsset.symbol).price);
-        newAsset.priceCurrency = String(assetData.priceCurrency || 'USD').trim();
-        newAsset.holdingCurrency = String(assetData.holdingCurrency || (newAsset.priceCurrency === 'GBp' ? 'GBP' : newAsset.priceCurrency)).toUpperCase().trim();
+        newAsset.priceCurrency = String(assetData.priceCurrency || 'USD').toUpperCase().trim();
+        newAsset.holdingCurrency = String(assetData.holdingCurrency || newAsset.priceCurrency).toUpperCase().trim();
         newAsset.costBasis = assetData.costBasis !== undefined && assetData.costBasis !== null && assetData.costBasis !== ''
           ? Math.abs(parseFloat(assetData.costBasis) || 0)
           : null;
@@ -2017,8 +1994,8 @@
         if (updates.shares !== undefined) updated.shares = Math.max(0, parseFloat(updates.shares) || 0);
         if (updates.lastPrice !== undefined && Number(updates.lastPrice) > 0) updated.lastPrice = Math.abs(parseFloat(updates.lastPrice));
         if (updates.priceCurrency !== undefined) {
-          updated.priceCurrency = String(updates.priceCurrency).trim();
-          updated.holdingCurrency = updated.priceCurrency === 'GBp' ? 'GBP' : updated.priceCurrency.toUpperCase();
+          updated.priceCurrency = String(updates.priceCurrency).toUpperCase().trim();
+          updated.holdingCurrency = updated.priceCurrency;
         }
         if (updates.costBasis !== undefined) {
           updated.costBasis = updates.costBasis === null || updates.costBasis === '' ? null : Math.abs(parseFloat(updates.costBasis) || 0);
@@ -2224,8 +2201,8 @@
               name: raw.name || existing.name || sym,
               shares: raw.shares,
               lastPrice: raw.lastPrice,
-              priceCurrency: raw.priceCurrency || raw.currency || existing.priceCurrency || 'EUR',
-              currency: raw.currency || (raw.priceCurrency === 'GBp' ? 'GBP' : (raw.priceCurrency || existing.currency || 'EUR')),
+              priceCurrency: (raw.priceCurrency || raw.currency || existing.priceCurrency || 'EUR').toUpperCase(),
+              currency: (raw.currency || raw.priceCurrency || existing.currency || 'EUR').toUpperCase(),
               costBasis: raw.costBasis
             }, st);
             updatedCount++;
@@ -2238,8 +2215,8 @@
               name: raw.name || sym,
               shares: raw.shares,
               lastPrice: raw.lastPrice,
-              priceCurrency: raw.priceCurrency || raw.currency || 'EUR',
-              currency: raw.currency || (raw.priceCurrency === 'GBp' ? 'GBP' : (raw.priceCurrency || 'EUR')),
+              priceCurrency: (raw.priceCurrency || raw.currency || 'EUR').toUpperCase(),
+              currency: (raw.currency || raw.priceCurrency || 'EUR').toUpperCase(),
               costBasis: raw.costBasis
             }, st);
             addedCount++;
@@ -2352,32 +2329,20 @@
       const symbol = String(holdingData.symbol || '').toUpperCase().trim();
       const shares = Math.abs(parseFloat(holdingData.shares || holdingData.position) || 0);
       const lastPrice = Math.abs(parseFloat(holdingData.lastPrice) || 0);
-      const priceCurrency = (holdingData.priceCurrency || 'EUR').trim();
-      const currency = (holdingData.currency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+      const priceCurrency = (holdingData.priceCurrency || 'EUR').toUpperCase().trim();
+      const currency = (holdingData.currency || priceCurrency).toUpperCase().trim();
 
-      let marketValue = 0;
-      if (priceCurrency === 'GBp') {
-        marketValue = shares * (lastPrice / 100.0);
-      } else {
-        marketValue = shares * lastPrice;
-      }
+      const marketValue = shares * lastPrice;
 
       let costBasis = marketValue;
       if (holdingData.costBasis !== undefined && holdingData.costBasis !== null && holdingData.costBasis !== '') {
         costBasis = Math.abs(parseFloat(holdingData.costBasis) || 0);
       } else if (holdingData.avgPrice !== undefined && holdingData.avgPrice !== null) {
-        const avgPrice = parseFloat(holdingData.avgPrice);
-        if (priceCurrency === 'GBp') {
-          costBasis = shares * (avgPrice / 100.0);
-        } else {
-          costBasis = shares * avgPrice;
-        }
+        costBasis = shares * parseFloat(holdingData.avgPrice);
       }
 
       const unrealizedPnL = marketValue - costBasis;
-      const avgPrice = shares > 0
-        ? (priceCurrency === 'GBp' ? (costBasis / shares) * 100.0 : costBasis / shares)
-        : lastPrice;
+      const avgPrice = shares > 0 ? costBasis / shares : lastPrice;
 
       const newHolding = {
         id: holdingData.id || `holding_${accountKey}_${symbol.toLowerCase()}_${Date.now()}`,
@@ -2462,35 +2427,25 @@
         ? Math.abs(parseFloat(updates.shares) || 0)
         : (updates.position !== undefined ? Math.abs(parseFloat(updates.position) || 0) : holding.shares);
       const lastPrice = updates.lastPrice !== undefined ? Math.abs(parseFloat(updates.lastPrice) || 0) : holding.lastPrice;
-      const priceCurrency = (updates.priceCurrency || holding.priceCurrency || 'EUR').trim();
-      const currency = (updates.currency || holding.currency || (priceCurrency === 'GBp' ? 'GBP' : priceCurrency)).toUpperCase().trim();
+      const priceCurrency = (updates.priceCurrency || holding.priceCurrency || 'EUR').toUpperCase().trim();
+      const currency = (updates.currency || holding.currency || priceCurrency).toUpperCase().trim();
 
-      let marketValue = 0;
-      if (priceCurrency === 'GBp') {
-        marketValue = shares * (lastPrice / 100.0);
-      } else {
-        marketValue = shares * lastPrice;
-      }
+      const marketValue = shares * lastPrice;
 
       let costBasis = (holding.costBasis !== undefined && holding.costBasis !== null && Number.isFinite(Number(holding.costBasis)))
         ? Number(holding.costBasis)
         : (holding.avgPrice !== undefined && holding.avgPrice !== null && Number.isFinite(Number(holding.avgPrice))
-          ? (priceCurrency === 'GBp' ? shares * (Number(holding.avgPrice) / 100.0) : shares * Number(holding.avgPrice))
+          ? shares * Number(holding.avgPrice)
           : marketValue);
       if (updates.costBasis !== undefined && updates.costBasis !== null && updates.costBasis !== '') {
         costBasis = Math.abs(parseFloat(updates.costBasis) || 0);
       } else if (updates.avgPrice !== undefined && updates.avgPrice !== null) {
-        const avgPrice = parseFloat(updates.avgPrice);
-        if (priceCurrency === 'GBp') {
-          costBasis = shares * (avgPrice / 100.0);
-        } else {
-          costBasis = shares * avgPrice;
-        }
+        costBasis = shares * parseFloat(updates.avgPrice);
       }
 
       const unrealizedPnL = marketValue - costBasis;
       const avgPrice = shares > 0
-        ? (priceCurrency === 'GBp' ? (costBasis / shares) * 100.0 : costBasis / shares)
+        ? costBasis / shares
         : (Number.isFinite(Number(holding.avgPrice)) ? Number(holding.avgPrice) : lastPrice);
 
       const updated = Object.assign({}, holding, {
