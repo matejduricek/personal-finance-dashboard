@@ -171,8 +171,11 @@
       this.bindRecurringControls();
       this.bindRecurringModal();
       this.bindCSVImport();
+      this.bindCsvAccountWizardModal();
       this.bindTableControls();
       this.bindEditModal();
+      this.bindSimilarTxConfirmModal();
+      this.bindBulkEditModal();
       this.bindInvestmentTickerModal();
       this.bindConfirmDialog();
       this.bindAdvisorControls();
@@ -394,13 +397,15 @@
       const files = Array.from(fileList || []);
       if (files.length === 0 || !global.PFD.Parser) return;
       const Parser = global.PFD.Parser;
-      const Storage = global.PFD.Storage;
       const Assets = global.PFD.Assets;
       const statusEl = document.getElementById('frw-csv-status');
 
-      let totalTxAdded = 0;
       let totalHoldingsUpserted = 0;
       const fileNames = [];
+      const pendingTxs = [];
+      const pendingExisting = Array.isArray(this.state?.transactions) ? this.state.transactions.slice() : [];
+      let totalDuplicates = 0;
+      let totalInternal = 0;
 
       for (const file of files) {
         try {
@@ -416,18 +421,17 @@
               totalHoldingsUpserted += (res.addedCount || 0) + (res.updatedCount || 0);
             }
           } else if (typeof Parser.parseCSV === 'function') {
-            const existingTxs = Array.isArray(this.state?.transactions) ? this.state.transactions : [];
-            const parsed = Parser.parseCSV(text, file.name, existingTxs, this.state?.categoryRules);
+            const parsed = Parser.parseCSV(text, file.name, pendingExisting, this.state?.categoryRules);
             const txs = Array.isArray(parsed) ? parsed : (parsed?.transactions || []);
+            if (parsed && !Array.isArray(parsed)) {
+              totalDuplicates += parsed.duplicatesCount || 0;
+              totalInternal += parsed.internalCount || 0;
+            }
             if (txs.length > 0) {
-              if (Storage && typeof Storage.addTransactions === 'function') {
-                const res = Storage.addTransactions(txs);
-                totalTxAdded += res.addedCount || 0;
-                this.state = Storage.loadState();
-              } else {
-                this.state.transactions = existingTxs.concat(txs);
-                totalTxAdded += txs.length;
-              }
+              txs.forEach(t => {
+                pendingTxs.push(t);
+                pendingExisting.push(t);
+              });
             }
           }
         } catch (err) {
@@ -435,23 +439,32 @@
         }
       }
 
-      if (statusEl) {
-        const parts = [];
-        if (totalTxAdded > 0) parts.push(`${totalTxAdded} transaction${totalTxAdded === 1 ? '' : 's'}`);
-        if (totalHoldingsUpserted > 0) parts.push(`${totalHoldingsUpserted} portfolio holding${totalHoldingsUpserted === 1 ? '' : 's'}`);
-        if (parts.length > 0) {
-          statusEl.style.background = 'rgba(16,185,129,0.12)';
-          statusEl.style.borderColor = 'rgba(16,185,129,0.35)';
-          statusEl.style.color = '#10b981';
-          statusEl.textContent = `Imported ${parts.join(' & ')} from ${fileNames.join(', ')}.`;
-        } else {
-          statusEl.style.background = 'rgba(245,158,11,0.12)';
-          statusEl.style.borderColor = 'rgba(245,158,11,0.35)';
-          statusEl.style.color = '#f59e0b';
-          statusEl.textContent = `No new rows imported from ${fileNames.join(', ')}. Check CSV headers or continue to add data manually.`;
-        }
-        statusEl.classList.remove('hidden');
+      const detectedAccounts = (pendingTxs.length > 0 && typeof Parser.extractIdentifiableAccounts === 'function')
+        ? Parser.extractIdentifiableAccounts(pendingTxs, this.state?.accountLabels)
+        : [];
+
+      if (detectedAccounts.length > 1) {
+        this.openCsvAccountWizard({
+          accounts: detectedAccounts,
+          transactions: pendingTxs,
+          fileNames,
+          totalDuplicates,
+          totalInternal,
+          totalHoldingsUpserted,
+          source: 'wizard'
+        });
+        return;
       }
+
+      this.commitParsedCSVBatch({
+        transactions: pendingTxs,
+        fileNames,
+        totalDuplicates,
+        totalInternal,
+        totalHoldingsUpserted,
+        source: 'wizard',
+        statusEl
+      });
     },
 
     setFirstRunStep(step) {
@@ -4336,142 +4349,401 @@
       });
     },
 
-    handleCSVFiles(fileList) {
+    async handleCSVFiles(fileList) {
       if (!global.PFD.Parser || !global.PFD.Storage) {
         this.showToast('Parser or Storage module is unavailable.', 'danger');
         return;
       }
 
-      const files = Array.from(fileList);
-      let processedFiles = 0;
-      let totalAdded = 0;
+      const files = Array.from(fileList || []);
+      const validFiles = [];
+      for (const file of files) {
+        if (!file.name.toLowerCase().endsWith('.csv')) {
+          this.showToast(`Skipped "${file.name}": Only .csv files are supported.`, 'warning');
+          continue;
+        }
+        validFiles.push(file);
+      }
+      if (validFiles.length === 0) return;
+
+      const Parser = global.PFD.Parser;
+      const pendingExisting = Array.isArray(this.state?.transactions) ? this.state.transactions.slice() : [];
+      const pendingTxs = [];
+      const txFileNames = [];
       let totalDuplicates = 0;
       let totalInternal = 0;
 
-      files.forEach((file) => {
-        if (!file.name.toLowerCase().endsWith('.csv')) {
-          this.showToast(`Skipped "${file.name}": Only .csv files are supported.`, 'warning');
-          return;
-        }
+      for (const file of validFiles) {
+        try {
+          const csvText = await file.text();
 
-        const reader = new FileReader();
-        reader.onload = (e) => {
-          try {
-            const csvText = e.target.result;
+          // Auto-recognize Investment Portfolio CSV vs Bank/Credit Card Transactions CSV
+          const csvType = (typeof Parser.detectCSVType === 'function')
+            ? Parser.detectCSVType(csvText, file.name)
+            : 'transactions';
 
-            // Auto-recognize Investment Portfolio CSV vs Bank/Credit Card Transactions CSV
-            const csvType = (typeof global.PFD.Parser.detectCSVType === 'function')
-              ? global.PFD.Parser.detectCSVType(csvText, file.name)
-              : 'transactions';
-
-            if (csvType === 'portfolio' && typeof global.PFD.Parser.parsePortfolioCSV === 'function') {
-              const parsed = global.PFD.Parser.parsePortfolioCSV(csvText, file.name);
-              if (parsed.holdings && parsed.holdings.length > 0 && global.PFD.Assets && typeof global.PFD.Assets.upsertPortfolioHoldings === 'function') {
-                const upsertRes = global.PFD.Assets.upsertPortfolioHoldings(parsed.holdings, this.state);
-                this.state = global.PFD.Storage.loadState();
-                global.PFD.state = this.state;
-                const pNames = upsertRes.portfolioTypes.join(', ') || parsed.portfolioType;
-                this.showToast(
-                  `Auto-recognized Investment Portfolio CSV "${file.name}": imported ${parsed.holdings.length} holding(s) (${upsertRes.addedCount} added, ${upsertRes.updatedCount} updated) into ${pNames}.`,
-                  'success',
-                  6000
-                );
-                this._dirtyMain = true;
-                this._dirtyAdvisor = true;
-                this.renderDashboardMetrics();
-                if (this._activeTab === 'advisor') {
-                  this.renderInvestmentAdvisorTab();
-                }
-              } else {
-                this.showToast(
-                  `Recognized "${file.name}" as an investment portfolio file, but found 0 valid holding rows.`,
-                  'warning',
-                  5000
-                );
-              }
-              return;
-            }
-
-            const result = global.PFD.Parser.parseCSV(csvText, file.name, this.state.transactions, this.state.categoryRules);
-
-            if (result.transactions.length > 0) {
-              global.PFD.Storage.addTransactions(result.transactions);
+          if (csvType === 'portfolio' && typeof Parser.parsePortfolioCSV === 'function') {
+            const parsed = Parser.parsePortfolioCSV(csvText, file.name);
+            if (parsed.holdings && parsed.holdings.length > 0 && global.PFD.Assets && typeof global.PFD.Assets.upsertPortfolioHoldings === 'function') {
+              const upsertRes = global.PFD.Assets.upsertPortfolioHoldings(parsed.holdings, this.state);
               this.state = global.PFD.Storage.loadState();
               global.PFD.state = this.state;
-              totalAdded += result.transactions.length;
-            }
-
-            totalDuplicates += result.duplicatesCount;
-            totalInternal += result.internalCount;
-            processedFiles++;
-
-            if (result.transactions.length > 0) {
+              const pNames = upsertRes.portfolioTypes.join(', ') || parsed.portfolioType;
               this.showToast(
-                `Imported ${result.transactions.length} new transaction(s) from "${file.name}" (${result.duplicatesCount} duplicates skipped, ${result.internalCount} internal transfers).`,
+                `Auto-recognized Investment Portfolio CSV "${file.name}": imported ${parsed.holdings.length} holding(s) (${upsertRes.addedCount} added, ${upsertRes.updatedCount} updated) into ${pNames}.`,
                 'success',
-                5000
+                6000
               );
-
-              // Advisor post-upload evaluation and modal popup
-              if (global.PFD.Advisor && typeof global.PFD.Advisor.evaluatePostUpload === 'function') {
-                try {
-                  const activeCurr = this.state?.settings?.currency || 'EUR';
-                  const report = global.PFD.Advisor.evaluatePostUpload(result.transactions, this.state, {
-                    currency: activeCurr,
-                    rates: this.state?.exchangeRates
-                  });
-                  this.advisorReport = report;
-                  this.renderAdvisorCard(report);
-                  this.renderAdvisorModal(report);
-                  setTimeout(() => {
-                    this.openAdvisorModal();
-                  }, 350);
-                } catch (advErr) {
-                  // Non-blocking error containment: 0 uncaught errors
-                }
-              }
-
-              // Detect transfers to investment accounts (brokerage, pension, retirement accounts)
-              const detectedInv = result.transactions.filter(t =>
-                (global.PFD.Assets && typeof global.PFD.Assets.isInvestmentTransfer === 'function')
-                  ? global.PFD.Assets.isInvestmentTransfer(t)
-                  : (t.category === 'Investments' || t.isInvestmentTransfer)
-              );
-              if (detectedInv.length > 0) {
-                const targetTx = detectedInv[0];
-                const accName = global.PFD.Assets?.getInvestmentAccountName(targetTx) || 'Investment Account';
-                setTimeout(() => {
-                  this.showToast(
-                    `Detected ${detectedInv.length} transfer(s) to ${accName}. Providing option to add ticker & stock price.`,
-                    'info',
-                    8000
-                  );
-                }, 400);
+              this._dirtyMain = true;
+              this._dirtyAdvisor = true;
+              this.renderDashboardMetrics();
+              if (this._activeTab === 'advisor') {
+                this.renderInvestmentAdvisorTab();
               }
             } else {
               this.showToast(
-                `Re-uploaded "${file.name}": 100% of ${result.duplicatesCount} rows detected as duplicates (0 added).`,
-                'info',
+                `Recognized "${file.name}" as an investment portfolio file, but found 0 valid holding rows.`,
+                'warning',
                 5000
               );
             }
-
-            // After processing file, refresh UI
-            this.populateCategoryDropdowns();
-            this.renderDashboardMetrics();
-            this.renderTable();
-          } catch (err) {
-            console.error('CSV Parsing Error:', err);
-            this.showToast(`Error parsing "${file.name}": ${err.message}`, 'danger', 6000);
+            continue;
           }
-        };
 
-        reader.onerror = () => {
-          this.showToast(`Error reading file "${file.name}".`, 'danger', 5000);
-        };
+          const result = Parser.parseCSV(csvText, file.name, pendingExisting, this.state.categoryRules);
+          txFileNames.push(file.name);
+          totalDuplicates += result.duplicatesCount || 0;
+          totalInternal += result.internalCount || 0;
+          if (Array.isArray(result.transactions) && result.transactions.length > 0) {
+            result.transactions.forEach(t => {
+              pendingTxs.push(t);
+              pendingExisting.push(t);
+            });
+          }
+        } catch (err) {
+          console.error('CSV Parsing Error:', err);
+          this.showToast(`Error parsing "${file.name}": ${err.message}`, 'danger', 6000);
+        }
+      }
 
-        reader.readAsText(file, 'utf-8');
+      if (txFileNames.length === 0) return;
+
+      const detectedAccounts = (pendingTxs.length > 0 && typeof Parser.extractIdentifiableAccounts === 'function')
+        ? Parser.extractIdentifiableAccounts(pendingTxs, this.state?.accountLabels)
+        : [];
+
+      // If more than one identifiable account is found, ask user how to label them
+      if (detectedAccounts.length > 1) {
+        this.openCsvAccountWizard({
+          accounts: detectedAccounts,
+          transactions: pendingTxs,
+          fileNames: txFileNames,
+          totalDuplicates,
+          totalInternal,
+          source: 'main'
+        });
+        return;
+      }
+
+      this.commitParsedCSVBatch({
+        transactions: pendingTxs,
+        fileNames: txFileNames,
+        totalDuplicates,
+        totalInternal,
+        source: 'main'
       });
+    },
+
+    /**
+     * Bind the Multi-Account CSV Labeling Confirmation Wizard modal
+     */
+    bindCsvAccountWizardModal() {
+      const modal = document.getElementById('modal-csv-account-wizard');
+      const form = document.getElementById('form-csv-account-wizard');
+      const closeBtn = document.getElementById('btn-close-csv-account-wizard');
+      const cancelBtn = document.getElementById('btn-cancel-csv-account-wizard');
+      const listEl = document.getElementById('csv-account-wizard-list');
+
+      if (closeBtn) closeBtn.addEventListener('click', () => this.closeCsvAccountWizard(true));
+      if (cancelBtn) cancelBtn.addEventListener('click', () => this.closeCsvAccountWizard(true));
+      if (modal) {
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) this.closeCsvAccountWizard(true);
+        });
+      }
+
+      if (listEl) {
+        listEl.addEventListener('change', (e) => {
+          const radio = e.target.closest('input[type="radio"].csv-acc-mode-radio');
+          if (!radio) return;
+          const card = radio.closest('.csv-acc-card');
+          if (!card) return;
+          const customWrap = card.querySelector('.csv-acc-custom-wrap');
+          const customInput = card.querySelector('.csv-acc-custom-input');
+          if (customWrap) {
+            if (radio.value === 'custom') {
+              customWrap.classList.remove('hidden');
+              if (customInput) {
+                customInput.required = true;
+                customInput.focus();
+                try { customInput.select(); } catch (_) {}
+              }
+            } else {
+              customWrap.classList.add('hidden');
+              if (customInput) customInput.required = false;
+            }
+          }
+        });
+      }
+
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const pending = this._pendingCsvAccountImport;
+          if (!pending) {
+            this.closeCsvAccountWizard(false);
+            return;
+          }
+
+          const assignments = {};
+          const cards = listEl ? Array.from(listEl.querySelectorAll('.csv-acc-card')) : [];
+          for (const card of cards) {
+            const accKey = card.getAttribute('data-account-key') || '';
+            const checked = card.querySelector('input[type="radio"].csv-acc-mode-radio:checked');
+            const mode = checked ? checked.value : 'checking';
+            const customInput = card.querySelector('.csv-acc-custom-input');
+            let label = mode === 'saving' ? 'Savings' : 'Checking';
+
+            if (mode === 'custom') {
+              label = customInput ? customInput.value.trim() : '';
+              if (!label) {
+                if (customInput) {
+                  customInput.focus();
+                  customInput.style.borderColor = 'var(--danger, #f87171)';
+                }
+                this.showToast('Please enter a custom label for every custom-labeled account.', 'warning', 4000);
+                return;
+              }
+              if (customInput) customInput.style.borderColor = '';
+            }
+
+            assignments[accKey] = { mode, label };
+          }
+
+          const Parser = global.PFD.Parser;
+          let extraInternal = 0;
+          let savedNormalizedLabels = {};
+          if (Parser && typeof Parser.applyAccountLabels === 'function') {
+            const knownOwnKeys = Object.keys(this.state?.accountLabels || {});
+            const applyRes = Parser.applyAccountLabels(pending.transactions, assignments, knownOwnKeys);
+            extraInternal = applyRes.internalDetectedCount || 0;
+            savedNormalizedLabels = applyRes.normalizedLabels || {};
+          }
+
+          // Persist chosen labels for future CSV imports
+          if (this.state) {
+            this.state.accountLabels = Object.assign({}, this.state.accountLabels || {}, savedNormalizedLabels);
+            if (global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
+              global.PFD.Storage.saveState(this.state);
+            }
+          }
+
+          this.closeCsvAccountWizard(false);
+          this.commitParsedCSVBatch({
+            transactions: pending.transactions,
+            fileNames: pending.fileNames,
+            totalDuplicates: pending.totalDuplicates,
+            totalInternal: (pending.totalInternal || 0) + extraInternal,
+            totalHoldingsUpserted: pending.totalHoldingsUpserted || 0,
+            source: pending.source,
+            statusEl: pending.source === 'wizard' ? document.getElementById('frw-csv-status') : null
+          });
+        });
+      }
+    },
+
+    /**
+     * Open the CSV Multi-Account Labeling Confirmation Wizard modal
+     */
+    openCsvAccountWizard(pendingBatch) {
+      const modal = document.getElementById('modal-csv-account-wizard');
+      const summaryEl = document.getElementById('csv-acc-wizard-summary');
+      const listEl = document.getElementById('csv-account-wizard-list');
+      if (!modal || !listEl || !pendingBatch) return;
+
+      this._pendingCsvAccountImport = pendingBatch;
+      const accounts = pendingBatch.accounts || [];
+      const totalTx = (pendingBatch.transactions || []).length;
+      const filesLabel = (pendingBatch.fileNames || []).join(', ');
+
+      if (summaryEl) {
+        summaryEl.innerHTML = `Detected <strong>${accounts.length} accounts</strong> across <strong>${totalTx} new transaction${totalTx === 1 ? '' : 's'}</strong>${filesLabel ? ` from <code>${escapeHtml(filesLabel)}</code>` : ''}.`;
+      }
+
+      listEl.innerHTML = accounts.map((acc, idx) => {
+        const radioName = `csv_acc_mode_${idx}`;
+        const mode = acc.suggestedMode || 'checking';
+        const customPrefill = mode === 'custom'
+          ? (acc.suggestedLabel || '')
+          : (acc.rawAccountName && acc.rawAccountName !== 'Main Checking' && acc.rawAccountName !== 'Savings' ? acc.rawAccountName : '');
+        const currBadges = (acc.currencies || []).map(c => `<span class="badge-mini" style="font-size: 0.7rem; padding: 0.1rem 0.45rem; border-radius: 999px; background: var(--bg-surface); border: 1px solid var(--border-color);">${escapeHtml(c)}</span>`).join(' ');
+        const samplesText = (acc.sampleMerchants || []).slice(0, 2).join(' · ');
+
+        return `
+          <div class="csv-acc-card" data-account-key="${escapeHtml(acc.accountKey)}" style="padding: 0.9rem 1rem; border-radius: 10px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color);">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.65rem;">
+              <div>
+                <div style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); word-break: break-all;">
+                  ${escapeHtml(acc.accountKey)}
+                </div>
+                <div class="text-muted" style="font-size: 0.76rem; margin-top: 0.15rem;">
+                  ${acc.txCount} transaction${acc.txCount === 1 ? '' : 's'}${acc.dateRange ? ` &middot; ${escapeHtml(acc.dateRange)}` : ''}
+                  ${samplesText ? `<br><span>Sample: ${escapeHtml(samplesText)}</span>` : ''}
+                </div>
+              </div>
+              <div style="display: flex; gap: 0.35rem; align-items: center;">
+                ${currBadges}
+              </div>
+            </div>
+
+            <div style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;">
+              <label style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; font-size: 0.82rem; font-weight: 500;">
+                <input type="radio" class="csv-acc-mode-radio" name="${radioName}" value="checking" ${mode === 'checking' ? 'checked' : ''}>
+                <span>Checking</span>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; font-size: 0.82rem; font-weight: 500;">
+                <input type="radio" class="csv-acc-mode-radio" name="${radioName}" value="saving" ${mode === 'saving' ? 'checked' : ''}>
+                <span>Saving</span>
+              </label>
+              <label style="display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.7rem; border-radius: 8px; background: var(--bg-surface); border: 1px solid var(--border-color); cursor: pointer; font-size: 0.82rem; font-weight: 500;">
+                <input type="radio" class="csv-acc-mode-radio" name="${radioName}" value="custom" ${mode === 'custom' ? 'checked' : ''}>
+                <span>Custom Label</span>
+              </label>
+            </div>
+
+            <div class="csv-acc-custom-wrap ${mode === 'custom' ? '' : 'hidden'}" style="margin-top: 0.6rem;">
+              <input type="text" class="form-input csv-acc-custom-input" placeholder="e.g. Joint Account, Credit Card, Revolut EUR..." value="${escapeHtml(customPrefill)}" maxlength="48" ${mode === 'custom' ? 'required' : ''} style="width: 100%;">
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      modal.classList.remove('hidden');
+      const confirmBtn = document.getElementById('btn-confirm-csv-account-wizard');
+      if (confirmBtn && typeof confirmBtn.focus === 'function') {
+        try { confirmBtn.focus(); } catch (_) {}
+      }
+    },
+
+    closeCsvAccountWizard(cancelled = false) {
+      const modal = document.getElementById('modal-csv-account-wizard');
+      if (modal) modal.classList.add('hidden');
+      const pending = this._pendingCsvAccountImport;
+      this._pendingCsvAccountImport = null;
+      if (cancelled && pending && pending.source === 'main') {
+        this.showToast('CSV import cancelled. No transactions were added.', 'info', 3500);
+      }
+    },
+
+    /**
+     * Commit a parsed (and optionally account-labeled) CSV batch into Storage and refresh UI
+     */
+    commitParsedCSVBatch({ transactions = [], fileNames = [], totalDuplicates = 0, totalInternal = 0, totalHoldingsUpserted = 0, source = 'main', statusEl = null }) {
+      const Storage = global.PFD.Storage;
+      const filesLabel = fileNames.join(', ');
+      let addedCount = 0;
+
+      if (transactions.length > 0) {
+        if (Storage && typeof Storage.addTransactions === 'function') {
+          const res = Storage.addTransactions(transactions);
+          addedCount = res.addedCount || 0;
+          this.state = Storage.loadState();
+          global.PFD.state = this.state;
+        } else if (this.state) {
+          this.state.transactions = (this.state.transactions || []).concat(transactions);
+          addedCount = transactions.length;
+        }
+      }
+
+      if (source === 'wizard') {
+        if (statusEl) {
+          const parts = [];
+          if (addedCount > 0) parts.push(`${addedCount} transaction${addedCount === 1 ? '' : 's'}`);
+          if (totalHoldingsUpserted > 0) parts.push(`${totalHoldingsUpserted} portfolio holding${totalHoldingsUpserted === 1 ? '' : 's'}`);
+          if (parts.length > 0) {
+            statusEl.style.background = 'rgba(16,185,129,0.12)';
+            statusEl.style.borderColor = 'rgba(16,185,129,0.35)';
+            statusEl.style.color = '#10b981';
+            statusEl.textContent = `Imported ${parts.join(' & ')} from ${filesLabel}.`;
+          } else {
+            statusEl.style.background = 'rgba(245,158,11,0.12)';
+            statusEl.style.borderColor = 'rgba(245,158,11,0.35)';
+            statusEl.style.color = '#f59e0b';
+            statusEl.textContent = `No new rows imported from ${filesLabel}. Check CSV headers or continue to add data manually.`;
+          }
+          statusEl.classList.remove('hidden');
+        }
+        this.populateCategoryDropdowns();
+        this.renderDashboardMetrics();
+        this.renderTable();
+        return;
+      }
+
+      if (addedCount > 0) {
+        this.showToast(
+          `Imported ${addedCount} new transaction(s) from "${filesLabel}" (${totalDuplicates} duplicates skipped, ${totalInternal} internal transfers).`,
+          'success',
+          5000
+        );
+
+        // Advisor post-upload evaluation and modal popup
+        if (global.PFD.Advisor && typeof global.PFD.Advisor.evaluatePostUpload === 'function') {
+          try {
+            const activeCurr = this.state?.settings?.currency || 'EUR';
+            const report = global.PFD.Advisor.evaluatePostUpload(transactions, this.state, {
+              currency: activeCurr,
+              rates: this.state?.exchangeRates
+            });
+            this.advisorReport = report;
+            this.renderAdvisorCard(report);
+            this.renderAdvisorModal(report);
+            setTimeout(() => {
+              this.openAdvisorModal();
+            }, 350);
+          } catch (advErr) {
+            // Non-blocking error containment: 0 uncaught errors
+          }
+        }
+
+        // Detect transfers to investment accounts (brokerage, pension, retirement accounts)
+        const detectedInv = transactions.filter(t =>
+          (global.PFD.Assets && typeof global.PFD.Assets.isInvestmentTransfer === 'function')
+            ? global.PFD.Assets.isInvestmentTransfer(t)
+            : (t.category === 'Investments' || t.isInvestmentTransfer)
+        );
+        if (detectedInv.length > 0) {
+          const targetTx = detectedInv[0];
+          const accName = global.PFD.Assets?.getInvestmentAccountName(targetTx) || 'Investment Account';
+          setTimeout(() => {
+            this.showToast(
+              `Detected ${detectedInv.length} transfer(s) to ${accName}. Providing option to add ticker & stock price.`,
+              'info',
+              8000
+            );
+          }, 400);
+        }
+      } else {
+        this.showToast(
+          `Re-uploaded "${filesLabel}": 100% of ${totalDuplicates} rows detected as duplicates (0 added).`,
+          'info',
+          5000
+        );
+      }
+
+      // After processing batch, refresh UI
+      this.populateCategoryDropdowns();
+      this.renderDashboardMetrics();
+      this.renderTable();
     },
 
     /**
@@ -4480,6 +4752,7 @@
     populateCategoryDropdowns() {
       const filterCat = document.getElementById('filter-category');
       const editCat = document.getElementById('edit-tx-category');
+      const bulkCat = document.getElementById('bulk-edit-category');
 
       // Aggregate all categories from seed/transactions + defaults
       const catSet = new Set(DEFAULT_CATEGORIES);
@@ -4510,6 +4783,54 @@
         });
         editCat.innerHTML = editOptionsHtml;
       }
+
+      if (bulkCat) {
+        const curBulkVal = bulkCat.value || '__unchanged__';
+        let bulkOptionsHtml = '<option value="__unchanged__">— Keep existing categories —</option>';
+        sortedCategories.forEach(cat => {
+          const selected = cat === curBulkVal ? 'selected' : '';
+          bulkOptionsHtml += `<option value="${escapeHtml(cat)}" ${selected}>${escapeHtml(cat)}</option>`;
+        });
+        bulkCat.innerHTML = bulkOptionsHtml;
+      }
+
+      this.populateAccountFilterDropdown();
+    },
+
+    /**
+     * Dynamically populate the Transactions Account filter with built-in types + any custom account labels
+     */
+    populateAccountFilterDropdown() {
+      const filterAccount = document.getElementById('filter-account');
+      if (!filterAccount) return;
+
+      const currentVal = filterAccount.value || 'all';
+      const standardNames = new Set(['main checking', 'checking', 'savings', 'savings account', 'credit card']);
+      const customNames = new Set();
+
+      if (this.state && Array.isArray(this.state.transactions)) {
+        this.state.transactions.forEach(t => {
+          const name = String(t?.accountName || '').trim();
+          if (name && !standardNames.has(name.toLowerCase())) {
+            customNames.add(name);
+          }
+        });
+      }
+
+      let html = `
+        <option value="all" ${currentVal === 'all' ? 'selected' : ''}>All Accounts</option>
+        <option value="main" ${currentVal === 'main' ? 'selected' : ''}>Checking</option>
+        <option value="savings" ${currentVal === 'savings' ? 'selected' : ''}>Savings</option>
+        <option value="credit" ${currentVal === 'credit' ? 'selected' : ''}>Credit Card</option>
+      `;
+
+      Array.from(customNames).sort((a, b) => a.localeCompare(b)).forEach(label => {
+        const val = `label:${label}`;
+        const selected = currentVal === val ? 'selected' : '';
+        html += `<option value="${escapeHtml(val)}" ${selected}>${escapeHtml(label)}</option>`;
+      });
+
+      filterAccount.innerHTML = html;
     },
 
     /**
@@ -4635,16 +4956,25 @@
         selectAllCb.addEventListener('change', (e) => {
           const visibleRows = this.getVisiblePageTransactions();
           if (e.target.checked) {
-            visibleRows.forEach(tx => this.txView.selectedIds.add(tx.id));
+            visibleRows.forEach(tx => this.txView.selectedIds.add(String(tx.id)));
           } else {
-            visibleRows.forEach(tx => this.txView.selectedIds.delete(tx.id));
+            visibleRows.forEach(tx => this.txView.selectedIds.delete(String(tx.id)));
           }
           this.updateSelectionUI();
           this.renderVisibleCheckboxes();
         });
       }
 
-      // 7. Bulk Delete Button
+      // 7a. Bulk Edit Button
+      const btnBulkEdit = document.getElementById('btn-bulk-edit');
+      if (btnBulkEdit) {
+        btnBulkEdit.addEventListener('click', () => {
+          if (this.txView.selectedIds.size === 0) return;
+          this.openBulkEditModal(btnBulkEdit);
+        });
+      }
+
+      // 7b. Bulk Delete Button
       const btnBulkDelete = document.getElementById('btn-bulk-delete');
       if (btnBulkDelete) {
         btnBulkDelete.addEventListener('click', () => {
@@ -4749,12 +5079,28 @@
 
       // 1. Account Filter
       if (this.txView.accountFilter !== 'all') {
-        const filterAcc = this.txView.accountFilter.toLowerCase();
-        list = list.filter(t => {
-          const name = (t.accountName || '').toLowerCase();
-          const num = (t.account || '').toLowerCase();
-          return name.includes(filterAcc) || num.includes(filterAcc);
-        });
+        const rawFilter = this.txView.accountFilter;
+        if (rawFilter.startsWith('label:')) {
+          const targetLabel = rawFilter.slice(6).toLowerCase();
+          list = list.filter(t => String(t.accountName || '').trim().toLowerCase() === targetLabel);
+        } else {
+          const filterAcc = rawFilter.toLowerCase();
+          list = list.filter(t => {
+            const name = (t.accountName || '').toLowerCase();
+            const num = (t.account || '').toLowerCase();
+            const type = (t.accountType || '').toLowerCase();
+            if (filterAcc === 'main') {
+              return type === 'main' || name.includes('checking') || name.includes('main');
+            }
+            if (filterAcc === 'savings') {
+              return type === 'savings' || name.includes('saving');
+            }
+            if (filterAcc === 'credit') {
+              return type === 'credit' || name.includes('credit');
+            }
+            return name.includes(filterAcc) || num.includes(filterAcc) || type === filterAcc;
+          });
+        }
       }
 
       // 2. Category Filter
@@ -4832,11 +5178,19 @@
         }
 
         if (col === 'merchant') {
-          const valA = String(a.merchant || a.description || '');
-          const valB = String(b.merchant || b.description || '');
+          const valA = String(a.merchant || a.counterpartyName || a.counterpartyAccount || '');
+          const valB = String(b.merchant || b.counterpartyName || b.counterpartyAccount || '');
           const cmp = valA.localeCompare(valB, undefined, { sensitivity: 'base' }) * dir;
           if (cmp !== 0) return cmp;
           return String(a.description || '').localeCompare(String(b.description || ''), undefined, { sensitivity: 'base' }) * dir;
+        }
+
+        if (col === 'description') {
+          const valA = String(a.description || '');
+          const valB = String(b.description || '');
+          const cmp = valA.localeCompare(valB, undefined, { sensitivity: 'base' }) * dir;
+          if (cmp !== 0) return cmp;
+          return String(a.merchant || '').localeCompare(String(b.merchant || ''), undefined, { sensitivity: 'base' }) * dir;
         }
 
         if (col === 'category') {
@@ -4907,7 +5261,7 @@
 
         let rowsHtml = '';
         pageItems.forEach(tx => {
-          const isSelected = this.txView.selectedIds.has(tx.id);
+          const isSelected = this.txView.selectedIds.has(String(tx.id));
           const isPos = tx.amount > 0;
           const isZero = tx.amount === 0;
           const amountClass = isPos ? 'tx-positive' : (isZero ? 'tx-zero' : 'tx-negative');
@@ -4960,6 +5314,11 @@
             }
           }
 
+          const merchantDisplay = tx.merchant || tx.counterpartyName || tx.counterpartyAccount || '—';
+          const destAccHtml = (tx.counterpartyAccount && String(tx.counterpartyAccount).trim() !== String(merchantDisplay).trim())
+            ? `<div class="tx-dest-acc text-muted" style="font-size: 0.72rem; margin-top: 0.1rem;" title="Destination account: ${escapeHtml(tx.counterpartyAccount)}">${escapeHtml(tx.counterpartyAccount)}</div>`
+            : '';
+
           rowsHtml += `
             <tr data-id="${escapeHtml(tx.id)}" class="${isSelected ? 'row-selected' : ''}">
               <td class="td-cb">
@@ -4967,9 +5326,12 @@
               </td>
               <td class="tx-date tabular-nums">${escapeHtml(tx.displayDate || tx.date)}</td>
               <td><span class="badge-account ${accountClass}">${escapeHtml(tx.accountName || tx.account)}</span></td>
-              <td>
-                <div class="tx-merchant">${escapeHtml(tx.merchant || '—')}</div>
-                <div class="tx-desc" title="${escapeHtml(tx.description || '')}">${escapeHtml(tx.description || '')}${notesTag}${invTag}</div>
+              <td class="td-merchant">
+                <div class="tx-merchant" title="${escapeHtml(merchantDisplay)}">${escapeHtml(merchantDisplay)}</div>
+                ${destAccHtml}
+              </td>
+              <td class="td-desc">
+                <div class="tx-desc" title="${escapeHtml(tx.description || '')}">${escapeHtml(tx.description || '—')}${notesTag}${invTag}</div>
               </td>
               <td>${categoryPill}</td>
               <td class="td-amount ${amountClass} tabular-nums">${escapeHtml(formattedAmount)}</td>
@@ -5021,7 +5383,7 @@
     },
 
     updateSortIndicators() {
-      const cols = ['date', 'accountName', 'merchant', 'category', 'amount'];
+      const cols = ['date', 'accountName', 'merchant', 'description', 'category', 'amount'];
       cols.forEach(col => {
         const icon = document.getElementById(`sort-icon-${col}`);
         const th = document.querySelector(`#tx-table th[data-sort="${col}"]`);
@@ -5040,7 +5402,9 @@
 
     updateSelectionUI(visibleOverride = null) {
       const selectAllCb = document.getElementById('select-all-tx');
+      const btnBulkEdit = document.getElementById('btn-bulk-edit');
       const btnBulkDelete = document.getElementById('btn-bulk-delete');
+      const selectedEditCountBadge = document.getElementById('selected-edit-count');
       const selectedCountBadge = document.getElementById('selected-count');
       const selectionSummary = document.getElementById('selection-summary');
 
@@ -5049,8 +5413,16 @@
         : (Array.isArray(this._lastVisiblePageTxs) ? this._lastVisiblePageTxs : this.getVisiblePageTransactions());
       const selectedCount = this.txView.selectedIds.size;
 
+      if (selectedEditCountBadge) {
+        selectedEditCountBadge.textContent = String(selectedCount);
+      }
+
       if (selectedCountBadge) {
         selectedCountBadge.textContent = String(selectedCount);
+      }
+
+      if (btnBulkEdit) {
+        btnBulkEdit.disabled = selectedCount === 0;
       }
 
       if (btnBulkDelete) {
@@ -5068,7 +5440,7 @@
           selectAllCb.checked = false;
           selectAllCb.indeterminate = false;
         } else {
-          const visibleSelectedCount = visible.filter(tx => this.txView.selectedIds.has(tx.id)).length;
+          const visibleSelectedCount = visible.filter(tx => this.txView.selectedIds.has(String(tx.id))).length;
           if (visibleSelectedCount === visible.length) {
             selectAllCb.checked = true;
             selectAllCb.indeterminate = false;
@@ -5237,26 +5609,439 @@
               }
             }
 
-            global.PFD.Storage.updateTransaction(id, updates);
+            const existingBeforeEdit = this.state?.transactions?.find(t => t && t.id === id);
+            const prevCategory = existingBeforeEdit ? existingBeforeEdit.category : null;
+
+            const updatedTx = global.PFD.Storage.updateTransaction(id, updates);
             this.state = global.PFD.Storage.loadState();
             global.PFD.state = this.state;
+            this.advisorReport = null;
 
             closeModal();
             const toastMsg = effectiveCategory === 'Deposit'
-              ? `Updated "${merchant || id}" and added to Deposits under Assets.`
-              : `Updated transaction "${merchant || id}".`;
+              ? `Updated "${merchant || id}" and synced Deposits under Assets.`
+              : `Updated "${merchant || id}" to ${effectiveCategory}.`;
             this.showToast(toastMsg, 'success');
             this.populateCategoryDropdowns();
             this.renderDashboardMetrics();
             this.renderTable();
 
-            // After renderTable(), ensure focus is restored to the edited row's button if trigger was re-rendered
-            const newBtn = document.querySelector(`.btn-edit-tx[data-id="${escapeCssAttr(id)}"]`);
-            if (newBtn && typeof newBtn.focus === 'function') {
-              try { newBtn.focus(); } catch (_) {}
+            // Find similar transactions by source account, payment & description, and ask user to confirm with checkboxes
+            const Parser = global.PFD.Parser;
+            const liveTx = (this.state && Array.isArray(this.state.transactions))
+              ? (this.state.transactions.find(t => t && t.id === id) || updatedTx)
+              : updatedTx;
+            const candidates = (liveTx && Parser && typeof Parser.findSimilarTransactions === 'function')
+              ? Parser.findSimilarTransactions(liveTx, effectiveCategory, this.state?.transactions || [], prevCategory)
+              : [];
+
+            if (candidates.length > 0) {
+              this.openSimilarTxConfirmModal({
+                sourceTx: liveTx,
+                targetCategory: effectiveCategory,
+                candidates,
+                triggerTxId: id
+              });
+            } else {
+              // After renderTable(), ensure focus is restored to the edited row's button if trigger was re-rendered
+              const newBtn = document.querySelector(`.btn-edit-tx[data-id="${escapeCssAttr(id)}"]`);
+              if (newBtn && typeof newBtn.focus === 'function') {
+                try { newBtn.focus(); } catch (_) {}
+              }
             }
           }
         });
+      }
+    },
+
+    /**
+     * Bind the Similar Transactions Recategorization Confirmation Modal
+     */
+    bindSimilarTxConfirmModal() {
+      const modal = document.getElementById('modal-similar-tx-confirm');
+      const form = document.getElementById('form-similar-tx-confirm');
+      const closeBtn = document.getElementById('btn-close-similar-tx');
+      const skipBtn = document.getElementById('btn-skip-similar-tx');
+      const selectAllCb = document.getElementById('similar-tx-select-all');
+      const listEl = document.getElementById('similar-tx-list');
+      const summaryEl = document.getElementById('similar-tx-selected-summary');
+      const applyBtn = document.getElementById('btn-apply-similar-tx');
+
+      const syncSelectionUI = () => {
+        const checkboxes = listEl ? Array.from(listEl.querySelectorAll('input.similar-tx-cb')) : [];
+        const total = checkboxes.length;
+        const checkedCount = checkboxes.filter(cb => cb.checked).length;
+
+        if (selectAllCb) {
+          selectAllCb.checked = total > 0 && checkedCount === total;
+          selectAllCb.indeterminate = checkedCount > 0 && checkedCount < total;
+        }
+        if (summaryEl) {
+          summaryEl.textContent = `${checkedCount} of ${total} selected`;
+        }
+        if (applyBtn) {
+          applyBtn.disabled = checkedCount === 0;
+          applyBtn.textContent = checkedCount > 0
+            ? `Apply to Selected (${checkedCount})`
+            : 'Apply to Selected';
+        }
+      };
+
+      this._syncSimilarTxSelectionUI = syncSelectionUI;
+
+      if (closeBtn) closeBtn.addEventListener('click', () => this.closeSimilarTxConfirmModal());
+      if (skipBtn) skipBtn.addEventListener('click', () => this.closeSimilarTxConfirmModal());
+      if (modal) {
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) this.closeSimilarTxConfirmModal();
+        });
+      }
+
+      if (selectAllCb) {
+        selectAllCb.addEventListener('change', () => {
+          const checkboxes = listEl ? Array.from(listEl.querySelectorAll('input.similar-tx-cb')) : [];
+          checkboxes.forEach(cb => { cb.checked = selectAllCb.checked; });
+          syncSelectionUI();
+        });
+      }
+
+      if (listEl) {
+        listEl.addEventListener('change', (e) => {
+          if (e.target && e.target.classList.contains('similar-tx-cb')) {
+            syncSelectionUI();
+          }
+        });
+      }
+
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const pending = this._pendingSimilarTxConfirm;
+          if (!pending) {
+            this.closeSimilarTxConfirmModal();
+            return;
+          }
+
+          const selectedIds = listEl
+            ? Array.from(listEl.querySelectorAll('input.similar-tx-cb:checked')).map(cb => cb.value)
+            : [];
+
+          if (selectedIds.length === 0) {
+            this.closeSimilarTxConfirmModal();
+            return;
+          }
+
+          const updatedCount = (global.PFD.Storage && typeof global.PFD.Storage.bulkApplyCategoryToTransactions === 'function')
+            ? global.PFD.Storage.bulkApplyCategoryToTransactions(selectedIds, pending.targetCategory)
+            : 0;
+
+          this.state = global.PFD.Storage.loadState();
+          global.PFD.state = this.state;
+          this.advisorReport = null;
+
+          this.closeSimilarTxConfirmModal();
+          if (updatedCount > 0) {
+            this.showToast(
+              `Recategorized ${updatedCount} similar transaction${updatedCount === 1 ? '' : 's'} to ${pending.targetCategory}.`,
+              'success',
+              4500
+            );
+          }
+          this.populateCategoryDropdowns();
+          this.renderDashboardMetrics();
+          this.renderTable();
+        });
+      }
+    },
+
+    openSimilarTxConfirmModal(payload) {
+      const modal = document.getElementById('modal-similar-tx-confirm');
+      const subtitleEl = document.getElementById('similar-tx-modal-subtitle');
+      const listEl = document.getElementById('similar-tx-list');
+      if (!modal || !listEl || !payload || !Array.isArray(payload.candidates) || payload.candidates.length === 0) {
+        return;
+      }
+
+      this._pendingSimilarTxConfirm = payload;
+      const { targetCategory, candidates } = payload;
+      const activeCurr = this.state?.settings?.currency || 'EUR';
+      const rates = this.state?.exchangeRates || { EUR: 25.0, USD: 23.0, GBP: 29.5 };
+      const Models = global.PFD.Models;
+
+      if (subtitleEl) {
+        subtitleEl.innerHTML = `Found <strong>${candidates.length}</strong> similar transaction${candidates.length === 1 ? '' : 's'} based on merchant/destination account, source account, payment, and description. Select which ones to recategorize to <strong>${escapeHtml(targetCategory)}</strong>.`;
+      }
+
+      listEl.innerHTML = candidates.map((item) => {
+        const tx = item.tx;
+        const txCurr = tx.currency || 'CZK';
+        const displayAmt = (Models && typeof Models.convertCurrency === 'function' && txCurr !== activeCurr)
+          ? Models.convertCurrency(tx.amount, txCurr, activeCurr, rates)
+          : tx.amount;
+        const formattedAmt = (Models && typeof Models.formatCurrency === 'function')
+          ? Models.formatCurrency(displayAmt, activeCurr)
+          : `${tx.amount} ${txCurr}`;
+        const amountClass = Number(tx.amount) > 0 ? 'tx-positive' : 'tx-negative';
+        const accLabel = tx.accountName || tx.account || 'Account';
+        const payee = tx.merchant || tx.counterpartyName || tx.counterpartyAccount || '—';
+        const destAccText = (tx.counterpartyAccount && String(tx.counterpartyAccount).trim() !== String(payee).trim())
+          ? ` (${tx.counterpartyAccount})`
+          : '';
+        const desc = [tx.description, tx.notes].filter(Boolean).join(' · ');
+        const topReasons = new Set(['Destination account', 'Same merchant', 'Similar merchant']);
+        const reasonBadges = (item.reasons || []).map(r => {
+          const isTop = topReasons.has(r);
+          const pillStyle = isTop
+            ? 'background: rgba(16, 185, 129, 0.14); color: var(--success, #10b981); border: 1px solid rgba(16, 185, 129, 0.32); font-weight: 600;'
+            : 'background: rgba(56, 189, 248, 0.12); color: var(--primary, #38bdf8); border: 1px solid rgba(56, 189, 248, 0.25);';
+          return `<span style="display: inline-block; font-size: 0.7rem; padding: 0.1rem 0.45rem; border-radius: 999px; ${pillStyle}">${escapeHtml(r)}</span>`;
+        }).join(' ');
+        const editedBadge = item.wasManuallyEdited
+          ? `<span style="display: inline-block; font-size: 0.7rem; padding: 0.1rem 0.45rem; border-radius: 999px; background: rgba(245, 158, 11, 0.14); color: var(--warning, #f59e0b); border: 1px solid rgba(245, 158, 11, 0.3);">Previously edited</span>`
+          : '';
+
+        return `
+          <label style="display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.7rem 0.85rem; border-radius: 9px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); cursor: pointer;">
+            <input type="checkbox" class="similar-tx-cb" value="${escapeHtml(tx.id)}" ${item.defaultChecked ? 'checked' : ''} style="margin-top: 0.22rem; flex-shrink: 0;">
+            <div style="flex: 1; min-width: 0;">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap; min-width: 0;">
+                  <span style="font-weight: 600; font-size: 0.86rem; color: var(--text-primary);">${escapeHtml(payee)}${destAccText ? `<span class="text-muted" style="font-weight: 400; font-size: 0.76rem;">${escapeHtml(destAccText)}</span>` : ''}</span>
+                  <span class="badge-mini" style="font-size: 0.72rem; padding: 0.1rem 0.45rem; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-secondary);">${escapeHtml(accLabel)}</span>
+                  <span class="text-muted" style="font-size: 0.76rem;">${escapeHtml(tx.displayDate || tx.date || '')}</span>
+                </div>
+                <span class="tabular-nums ${amountClass}" style="font-weight: 700; font-size: 0.86rem; white-space: nowrap;">${escapeHtml(formattedAmt)}</span>
+              </div>
+              ${desc ? `<div class="text-muted" style="font-size: 0.78rem; margin-top: 0.2rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(desc)}">${escapeHtml(desc)}</div>` : ''}
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; margin-top: 0.35rem;">
+                <div style="display: flex; align-items: center; gap: 0.35rem; flex-wrap: wrap;">
+                  ${reasonBadges}
+                  ${editedBadge}
+                </div>
+                <span class="text-muted" style="font-size: 0.74rem; white-space: nowrap;">
+                  ${escapeHtml(tx.category || 'Other')} &rarr; <strong style="color: var(--text-primary);">${escapeHtml(targetCategory)}</strong>
+                </span>
+              </div>
+            </div>
+          </label>
+        `;
+      }).join('');
+
+      if (typeof this._syncSimilarTxSelectionUI === 'function') {
+        this._syncSimilarTxSelectionUI();
+      }
+
+      modal.classList.remove('hidden');
+      const applyBtn = document.getElementById('btn-apply-similar-tx');
+      if (applyBtn && typeof applyBtn.focus === 'function') {
+        try { applyBtn.focus(); } catch (_) {}
+      }
+    },
+
+    closeSimilarTxConfirmModal() {
+      const modal = document.getElementById('modal-similar-tx-confirm');
+      if (modal) modal.classList.add('hidden');
+      const triggerId = this._pendingSimilarTxConfirm ? this._pendingSimilarTxConfirm.triggerTxId : null;
+      this._pendingSimilarTxConfirm = null;
+      if (triggerId) {
+        const newBtn = document.querySelector(`.btn-edit-tx[data-id="${escapeCssAttr(triggerId)}"]`);
+        if (newBtn && typeof newBtn.focus === 'function') {
+          try { newBtn.focus(); } catch (_) {}
+        }
+      }
+    },
+
+    /**
+     * Bulk Edit Transactions Modal
+     */
+    bindBulkEditModal() {
+      const modal = document.getElementById('bulk-edit-tx-modal');
+      const form = document.getElementById('bulk-edit-tx-form');
+      const btnClose = document.getElementById('btn-close-bulk-edit');
+      const btnCancel = document.getElementById('btn-cancel-bulk-edit');
+      const btnSave = document.getElementById('btn-save-bulk-edit');
+      const catSelect = document.getElementById('bulk-edit-category');
+      const internalSelect = document.getElementById('bulk-edit-internal');
+      const errorEl = document.getElementById('bulk-edit-error');
+
+      const closeModal = () => this.closeBulkEditModal();
+      const clearError = () => {
+        if (errorEl) {
+          errorEl.textContent = '';
+          errorEl.classList.add('hidden');
+        }
+      };
+
+      if (btnClose) btnClose.addEventListener('click', closeModal);
+      if (btnCancel) btnCancel.addEventListener('click', closeModal);
+
+      if (modal) {
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) closeModal();
+        });
+      }
+
+      // Keep Category and Transfer Type dropdowns consistent
+      if (catSelect && internalSelect) {
+        catSelect.addEventListener('change', () => {
+          clearError();
+          if (catSelect.value === 'Internal Transfer') {
+            internalSelect.value = 'internal';
+          } else if (catSelect.value !== '__unchanged__' && internalSelect.value === 'internal') {
+            internalSelect.value = 'external';
+          }
+        });
+        internalSelect.addEventListener('change', () => {
+          clearError();
+          if (internalSelect.value === 'internal') {
+            catSelect.value = 'Internal Transfer';
+          } else if (internalSelect.value === 'external' && catSelect.value === 'Internal Transfer') {
+            catSelect.value = '__unchanged__';
+          }
+        });
+      }
+
+      const applyBulkEdit = () => {
+        clearError();
+        const ids = Array.from(this.txView.selectedIds || []).map(id => String(id));
+        if (ids.length === 0) {
+          closeModal();
+          return;
+        }
+
+        const catVal = document.getElementById('bulk-edit-category')?.value || '__unchanged__';
+        const internalVal = document.getElementById('bulk-edit-internal')?.value || '__unchanged__';
+        const merchantVal = document.getElementById('bulk-edit-merchant')?.value?.trim() || '';
+        const notesVal = document.getElementById('bulk-edit-notes')?.value?.trim() || '';
+        const propagateSimilar = document.getElementById('bulk-edit-propagate')?.checked !== false;
+
+        const updates = {};
+        if (catVal !== '__unchanged__') updates.category = catVal;
+        if (internalVal === 'internal') updates.isInternal = true;
+        else if (internalVal === 'external') updates.isInternal = false;
+        if (merchantVal) updates.merchant = merchantVal;
+        if (notesVal) updates.notes = notesVal;
+
+        if (Object.keys(updates).length === 0) {
+          const msg = 'Choose at least one field (Category, Transfer Type, Merchant, or Notes) to update.';
+          if (errorEl) {
+            errorEl.textContent = msg;
+            errorEl.classList.remove('hidden');
+          }
+          this.showToast(msg, 'warning');
+          return;
+        }
+
+        const Storage = global.PFD && global.PFD.Storage;
+        if (!Storage) {
+          this.showToast('Storage module unavailable — please refresh the page.', 'danger');
+          return;
+        }
+
+        try {
+          let updatedCount = 0;
+          let propagatedCount = 0;
+
+          if (typeof Storage.bulkUpdateTransactions === 'function') {
+            const res = Storage.bulkUpdateTransactions(ids, updates, { propagateSimilar });
+            updatedCount = res?.updatedCount || 0;
+            propagatedCount = res?.propagatedCount || 0;
+          } else if (typeof Storage.updateTransaction === 'function') {
+            // Fallback in case js/storage.js was served from an older browser cache
+            for (const id of ids) {
+              const updated = Storage.updateTransaction(id, updates);
+              if (updated) {
+                updatedCount++;
+                propagatedCount += Storage.lastPropagatedCount || 0;
+              }
+            }
+          }
+
+          this.state = Storage.loadState();
+          global.PFD.state = this.state;
+          this.advisorReport = null;
+          this.txView.selectedIds.clear();
+
+          closeModal();
+          const simSuffix = propagatedCount > 0
+            ? ` (+${propagatedCount} similar updated)`
+            : '';
+          this.showToast(`Bulk updated ${updatedCount} transaction(s)${simSuffix}.`, 'success');
+          this.populateCategoryDropdowns();
+          this.renderDashboardMetrics();
+          this.renderTable();
+        } catch (err) {
+          console.error('Bulk edit failed:', err);
+          const errMsg = `Bulk edit failed: ${err && err.message ? err.message : 'Unexpected error'}`;
+          if (errorEl) {
+            errorEl.textContent = errMsg;
+            errorEl.classList.remove('hidden');
+          }
+          this.showToast(errMsg, 'danger');
+        }
+      };
+
+      if (btnSave) {
+        btnSave.addEventListener('click', (e) => {
+          e.preventDefault();
+          applyBulkEdit();
+        });
+      }
+
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          applyBulkEdit();
+        });
+      }
+    },
+
+    openBulkEditModal(triggerEl = null) {
+      const count = this.txView.selectedIds ? this.txView.selectedIds.size : 0;
+      if (count === 0) return;
+
+      this.bulkEditModalTriggerEl = triggerEl || document.activeElement;
+      this.populateCategoryDropdowns();
+
+      const subtitle = document.getElementById('bulk-edit-subtitle');
+      const saveBtn = document.getElementById('btn-save-bulk-edit');
+      const catSelect = document.getElementById('bulk-edit-category');
+      const internalSelect = document.getElementById('bulk-edit-internal');
+      const merchantInput = document.getElementById('bulk-edit-merchant');
+      const notesInput = document.getElementById('bulk-edit-notes');
+      const propCb = document.getElementById('bulk-edit-propagate');
+      const errorEl = document.getElementById('bulk-edit-error');
+
+      if (subtitle) {
+        subtitle.textContent = `Updating ${count} selected transaction${count === 1 ? '' : 's'}. Leave fields unchanged to keep existing values.`;
+      }
+      if (saveBtn) {
+        saveBtn.textContent = `Apply to ${count} Transaction${count === 1 ? '' : 's'}`;
+      }
+      if (catSelect) catSelect.value = '__unchanged__';
+      if (internalSelect) internalSelect.value = '__unchanged__';
+      if (merchantInput) merchantInput.value = '';
+      if (notesInput) notesInput.value = '';
+      if (propCb) propCb.checked = true;
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+      }
+
+      const modal = document.getElementById('bulk-edit-tx-modal');
+      if (modal) modal.classList.remove('hidden');
+      if (catSelect && typeof catSelect.focus === 'function') {
+        catSelect.focus();
+      }
+    },
+
+    closeBulkEditModal() {
+      const modal = document.getElementById('bulk-edit-tx-modal');
+      if (modal) modal.classList.add('hidden');
+      const trigger = this.bulkEditModalTriggerEl;
+      this.bulkEditModalTriggerEl = null;
+      if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+        try { trigger.focus(); } catch (_) {}
       }
     },
 
@@ -5840,8 +6625,11 @@
 
       const getActiveModalEntry = () => {
         const modalEntries = [
+          { id: 'modal-similar-tx-confirm', close: () => this.closeSimilarTxConfirmModal() },
+          { id: 'modal-csv-account-wizard', close: () => this.closeCsvAccountWizard(true) },
           { id: 'confirm-dialog', close: () => this.closeConfirmDialog() },
           { id: 'edit-tx-modal', close: () => this.closeEditModal() },
+          { id: 'bulk-edit-tx-modal', close: () => this.closeBulkEditModal() },
           { id: 'modal-recurring', close: () => this.closeRecurringModal() },
           { id: 'modal-asset', close: () => this.closeAssetModal() },
           { id: 'modal-fx', close: () => this.closeFxModal() },

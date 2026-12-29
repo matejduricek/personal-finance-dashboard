@@ -18,49 +18,195 @@
 (function(global) {
   'use strict';
 
+  function stripDiacritics(str) {
+    if (!str) return '';
+    return String(str).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  }
+
+  function normalizeText(str) {
+    return stripDiacritics(str).trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function escapeRegex(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function compileKeywordMatcher(keywords) {
+    const longTerms = [];
+    const shortRegexes = [];
+    for (const raw of keywords) {
+      const k = normalizeText(raw);
+      if (!k) continue;
+      if (k.length <= 4 && /^[a-z0-9]+$/.test(k)) {
+        shortRegexes.push(new RegExp(`(^|[^a-z0-9])${escapeRegex(k)}($|[^a-z0-9])`));
+      } else {
+        longTerms.push(k);
+      }
+    }
+    return function match(normalizedText) {
+      if (!normalizedText) return false;
+      for (let i = 0; i < longTerms.length; i++) {
+        if (normalizedText.includes(longTerms[i])) return true;
+      }
+      for (let i = 0; i < shortRegexes.length; i++) {
+        if (shortRegexes[i].test(normalizedText)) return true;
+      }
+      return false;
+    };
+  }
+
   const GENERIC_RULE_TERMS = new Set([
-    'příchozí úhrada', 'prichozi uhrada',
-    'příchozí okamžitá úhrada', 'prichozi okamzita uhrada',
-    'odchozí úhrada', 'odchozi uhrada',
-    'odchozí okamžitá úhrada', 'odchozi okamzita uhrada',
-    'platba kartou', 'splátka klienta', 'splatka klienta',
-    'kladný úrok', 'kladny urok', 'úrok', 'urok',
+    'prichozi uhrada', 'prichozi okamzita uhrada',
+    'odchozi uhrada', 'odchozi okamzita uhrada',
+    'tuzemska platba', 'zahranicni platba', 'sepa platba', 'sepa uhrada',
+    'platba kartou', 'platba', 'prevod', 'uhrada', 'splatka klienta',
+    'kladny urok', 'urok', 'vyber z bankomatu', 'vyber hotovosti', 'vklad hotovosti',
     'bank account', 'credit card', 'main checking', 'savings',
-    'ostatní', 'other', 'trvalý příkaz', 'trvaly prikaz', 'inkaso'
+    'incoming transfer', 'outgoing transfer', 'wire transfer', 'bank transfer',
+    'card payment', 'payment', 'transfer', 'direct debit', 'standing order',
+    'ostatni', 'other', 'trvaly prikaz', 'inkaso', 'sipo',
+    'neznamy', 'unknown', 'cash', 'atm', 'pos', 'gopay', 'comgate',
+    'stripe', 'sumup', 'adyen', 'barion', 'thepay', 'global payments'
   ]);
 
-  // Hoisted module-level keyword lists to avoid per-transaction array allocations
+  function normalizeMerchantStem(str) {
+    let s = normalizeText(str);
+    if (!s) return '';
+    // Strip common payment gateway prefixes
+    s = s.replace(/^(sumup|gopay|comgate|paypal|sq|zettle|izettle|stripe|barion|thepay|gp webpay|shoptet|crv|sp|fs)\s*[\*\-:]+\s*/i, '');
+    // Strip legal entity suffixes and country/branch noise
+    s = s.replace(/\b(s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|spol\.?|v\.?\s*o\.?\s*s\.?|k\.?\s*s\.?|gmbh|ltd|llc|inc|corp|plc|bv|nv|ag|se|cz|sk|eu|uk|us|de|at|pl)\b/g, ' ');
+    // Strip standalone numbers, store codes, reference IDs, and punctuation
+    s = s.replace(/[#*_/\\|,.;:()\[\]{}]+/g, ' ');
+    s = s.replace(/\b\d+[a-z0-9\-]*\b/g, ' ');
+    s = s.replace(/\b(praha|prague|brno|ostrava|plzen|liberec|olomouc|ceske budejovice|hradec kralove|pardubice|zlin|bratislava|kosice|wien|vienna|berlin|munich|london)\b/g, ' ');
+    s = s.replace(/\s+/g, ' ').trim();
+    return s;
+  }
+
+  // Hoisted module-level keyword lists (accent-insensitive via compileKeywordMatcher)
   const INV_KEYWORDS = [
-    'interactive brokers', 'ibkr', 'broker', 'etf', 'investments',
-    'penzijní', 'penzijni', 'pension', 'retirement',
-    'vanguard', 'ishares', 'fidelity', 'schwab', 'xtb', 'trading 212', 'vwce', 'vuaa', 'iwda'
+    'interactive brokers', 'ibkr', 'degiro', 'trading 212', 'trading212', 'xtb', 'etoro',
+    'portu', 'fondee', 'patria', 'e-broker', 'conseq', 'broker', 'etf', 'investments',
+    'investice', 'penzijni', 'penzijni spolecnost', 'doplnkove penzijni', 'pension', 'retirement',
+    'vanguard', 'ishares', 'fidelity', 'schwab', 'blackrock', 'vwce', 'vuaa', 'iwda', 'sp500', 'dip'
+  ];
+  const HOUSING_KEYWORDS = [
+    'rent', 'najem', 'najemne', 'pronajem', 'mortgage', 'hypotek', 'svj', 'fond oprav',
+    'sprava domu', 'utilities', 'energie', 'electricity', 'elektrina', 'plyn', 'gas bill',
+    'water bill', 'vodne', 'stocne', 'teplarna', 'teplo',
+    'cez', 'e.on', 'eon', 'innogy', 'prazska plynarenska', 'prazska energetika', 'ppas',
+    'mnd', 'centropol', 't-mobile', 'tmobile', 'o2', 'vodafone', 'upc', 'cetin', 'nordic telecom',
+    'broadband', 'internet', 'fiber', 'optika', 'comcast', 'xfinity', 'verizon', 'telekom'
   ];
   const SUB_KEYWORDS = [
-    'spotify', 'netflix', 'youtube', 'disney', 'apple', 'icloud',
-    'google one', 'amazon prime', 'microsoft 365', 'dropbox', 'adobe',
-    'správa karty', 'sprava karty', 'poplatek za kartu', 'card fee'
+    'spotify', 'netflix', 'youtube', 'disney', 'hbo', 'skyshowtime', 'voyo', 'oneplay',
+    'apple.com', 'itunes', 'icloud', 'google one', 'google storage', 'google play',
+    'amazon prime', 'prime video', 'microsoft 365', 'office 365', 'xbox', 'playstation', 'nintendo',
+    'dropbox', 'adobe', 'figma', 'notion', 'canva', 'chatgpt', 'openai', 'claude', 'anthropic',
+    'github', 'cursor', 'jetbrains', '1password', 'bitwarden', 'proton', 'nordvpn', 'expressvpn',
+    'patreon', 'substack', 'audible', 'duolingo', 'strava',
+    'sprava karty', 'poplatek za kartu', 'vedeni uctu', 'card fee', 'predplatne', 'subscription', 'membership'
   ];
-  const DELIVERY_KEYWORDS = ['uber eats', 'doordash', 'grubhub', 'deliveroo', 'just eat', 'food delivery'];
+  const DELIVERY_KEYWORDS = [
+    'wolt', 'foodora', 'dame jidlo', 'damejidlo', 'bolt food', 'uber eats', 'ubereats',
+    'doordash', 'grubhub', 'deliveroo', 'just eat', 'justeat', 'glovo', 'lieferando',
+    'takeaway', 'food delivery', 'rozvoz jidla', 'donaska'
+  ];
   const GROC_KEYWORDS = [
-    'supermarket', 'grocery', 'groceries', 'lidl', 'aldi', 'carrefour',
-    'costco', 'walmart', 'whole foods', 'trader joe', 'potraviny',
-    'pekárna', 'pekarna', 'bakery'
+    'albert', 'billa', 'kaufland', 'lidl', 'tesco', 'penny', 'globus', 'makro', 'norma',
+    'zabka', 'coop', 'hruska', 'flosman', 'jip', 'rohlik', 'kosik', 'delmart', 'sklizeno',
+    'aldi', 'carrefour', 'auchan', 'edeka', 'rewe', 'spar', 'interspar', 'hofer', 'migros',
+    'waitrose', 'sainsbury', 'asda', 'morrisons', 'costco', 'walmart', 'kroger', 'whole foods',
+    'trader joe', 'publix', 'safeway', 'supermarket', 'hypermarket', 'grocery', 'groceries',
+    'potraviny', 'vecerka', 'samoobsluha', 'reznictvi', 'uzeniny', 'pekarna', 'pekarstvi', 'bakery'
   ];
   const DINING_KEYWORDS = [
-    'coffee', 'mcdonald', 'starbucks', 'pizza', 'sushi',
-    'restaurace', 'restaurant', 'kavarna', 'kavárna', 'bistro', 'cukrarna', 'cukrárna',
-    'bar', 'cafe', 'caffe', 'bakery'
+    'mcdonald', 'kfc', 'burger king', 'subway', 'starbucks', 'costa coffee', 'cross cafe',
+    'crosscafe', 'bageterie', 'popeyes', 'pizza', 'pizzeria', 'domino', 'sushi', 'ramen',
+    'pho', 'kebab', 'burrito', 'taco', 'poke', 'burger', 'bistro', 'restaurace', 'restaurant',
+    'hospoda', 'pivnice', 'pub', 'kavarna', 'coffee', 'cafe', 'caffe', 'espresso', 'roastery',
+    'prazirna', 'cukrarna', 'zmrzlina', 'gelato', 'jidelna', 'kantina', 'menza', 'canteen',
+    'catering', 'bar', 'vinoteka', 'brewery', 'pivovar', 'dining', 'steakhouse', 'trattoria'
   ];
   const TRANS_KEYWORDS = [
-    'transit', 'metro', 'subway', 'train', 'bus', 'uber', 'lyft', 'bolt', 'taxi',
-    'shell', 'bp', 'exxon', 'fuel', 'gas station', 'parking', 'parkov',
-    'garaz', 'garáž', 'garage'
+    'pid', 'litacka', 'dpp', 'dpmb', 'dpo', 'cd.cz', 'ceske drahy', 'regiojet', 'leo express',
+    'flixbus', 'student agency', 'arriva', 'ids jmk', 'oebb', 'obb', 'db bahn', 'deutsche bahn',
+    'sbb', 'eurostar', 'transit', 'metro', 'tram', 'train', 'vlak', 'bus', 'autobus', 'jizdenka',
+    'uber', 'lyft', 'bolt', 'liftago', 'taxi', 'hoppygo', 'car4way', 'anytime', 'rekola', 'nextbike', 'lime',
+    'shell', 'omv', 'mol', 'orlen', 'benzina', 'eurooil', 'tank ono', 'robin oil', 'bp', 'exxon',
+    'chevron', 'totalenergies', 'eni', 'agip', 'fuel', 'petrol', 'diesel', 'phm', 'cerpaci stanice',
+    'gas station', 'supercharger', 'ionity', 'parking', 'parkov', 'garaz', 'garage', 'myto', 'toll',
+    'dalnicni znamka', 'edalnice', 'autoservis', 'pneuservis', 'car wash', 'mycka',
+    'ryanair', 'wizz air', 'easyjet', 'smartwings', 'lufthansa', 'klm', 'air france', 'british airways',
+    'austrian', 'booking.com', 'airbnb', 'hotel', 'hostel', 'airline', 'flight', 'letenka', 'airport', 'letiste'
+  ];
+  const HEALTH_KEYWORDS = [
+    'dr.max', 'drmax', 'benu', 'pilulka', 'lekarna', 'pharmacy', 'apotheke', 'drugstore',
+    'dm drogerie', 'dm-drogerie', 'dm', 'rossmann', 'teta', 'drogerie', 'hebe', 'sephora',
+    'douglas', 'notino', 'clinic', 'klinika', 'poliklinika', 'nemocnice', 'hospital',
+    'doctor', 'doktor', 'lekar', 'dental', 'zubar', 'stomatologie', 'optika', 'optik',
+    'grandoptical', 'synlab', 'euc', 'canadian medical', 'rehabilitace', 'fyzioterapie',
+    'massage', 'masaze', 'wellness', 'sauna', 'spa', 'fitness', 'gym', 'form factory',
+    'john reed', 'fitinn', 'multisport', 'bazen', 'plavani', 'health', 'zdravi'
   ];
   const SHOP_KEYWORDS = [
-    'amazon', 'ikea', 'zara', 'h&m', 'target', 'best buy', 'steam',
-    'electronics', 'apparel', 'retail'
+    'alza', 'datart', 'czc', 'mall.cz', 'allegro', 'heureka', 'tsbohemia', 'smarty', 'iwant',
+    'istyle', 'apple store', 'amazon', 'ebay', 'aliexpress', 'temu', 'shein', 'zalando',
+    'about you', 'aboutyou', 'answear', 'modivo', 'eobuv', 'ccc', 'deichmann', 'bata', 'humanic',
+    'zara', 'h&m', 'hm.com', 'reserved', 'mohito', 'sinsay', 'cropp', 'uniqlo', 'pull&bear',
+    'bershka', 'stradivarius', 'mango', 'massimo dutti', 'primark', 'c&a', 'new yorker',
+    'marks & spencer', 'lindex', 'pepco', 'kik', 'action', 'tedi', 'flying tiger',
+    'ikea', 'jysk', 'xxxlutz', 'asko', 'sconto', 'mobelix', 'hornbach', 'obi', 'bauhaus',
+    'uni hobby', 'baumax', 'leroy merlin', 'decathlon', 'sportisimo', 'hervis', 'intersport',
+    'hudy', 'rock point', 'luxor', 'knihy dobrovsky', 'megaknihy', 'kosmas', 'knihkupectvi',
+    'bookstore', 'steam', 'epic games', 'lego', 'dracik', 'pompo', 'bambule', 'pet center',
+    'super zoo', 'zoohit', 'zverimex', 'kvetinarstvi', 'florist', 'target', 'best buy',
+    'electronics', 'elektro', 'apparel', 'retail', 'clothing', 'obleceni', 'obuv', 'nabytek', 'furniture'
   ];
-  const HEALTH_KEYWORDS = ['pharmacy', 'drugstore', 'lékárna', 'lekarna', 'clinic', 'dental', 'hospital', 'fitness', 'gym', 'health'];
+  const TAX_FEE_KEYWORDS = [
+    'dan', 'srazkova dan', 'dan z prijmu', 'financni urad', 'tax', 'withholding',
+    'poplatek', 'bankovni poplatek', 'bank fee', 'fee', 'provize', 'commission',
+    'pokuta', 'fine', 'penalty', 'customs', 'pojisteni', 'pojistovna', 'insurance',
+    'kooperativa', 'allianz', 'generali', 'uniqa', 'axa', 'pillow'
+  ];
+
+  const matchInvestments = compileKeywordMatcher(INV_KEYWORDS);
+  const matchHousing = compileKeywordMatcher(HOUSING_KEYWORDS);
+  const matchSubscriptions = compileKeywordMatcher(SUB_KEYWORDS);
+  const matchDelivery = compileKeywordMatcher(DELIVERY_KEYWORDS);
+  const matchGroceries = compileKeywordMatcher(GROC_KEYWORDS);
+  const matchDining = compileKeywordMatcher(DINING_KEYWORDS);
+  const matchTransport = compileKeywordMatcher(TRANS_KEYWORDS);
+  const matchHealth = compileKeywordMatcher(HEALTH_KEYWORDS);
+  const matchShopping = compileKeywordMatcher(SHOP_KEYWORDS);
+  const matchTaxFee = compileKeywordMatcher(TAX_FEE_KEYWORDS);
+
+  function mapBankRawCategory(rawCategory, amount) {
+    const rc = normalizeText(rawCategory);
+    if (!rc) return null;
+    const isIncome = Number(amount) > 0;
+
+    if (isIncome) {
+      if (rc.includes('mzda') || /(^|[^a-z0-9])plat($|[^a-z0-9])/.test(rc) || rc.includes('salary') || rc.includes('payroll') || rc.includes('vyplata')) return 'Salary';
+      if (rc.includes('urok') || rc.includes('interest')) return 'Interest';
+      if (rc.includes('prevod') || rc.includes('transfer')) return 'Transfers';
+      return null;
+    }
+
+    if (rc.includes('potravin') || rc.includes('grocer') || rc.includes('supermarket')) return 'Groceries';
+    if (rc.includes('rozvoz') || rc.includes('delivery')) return 'Food Delivery';
+    if (rc.includes('restaurac') || rc.includes('jidlo') || rc.includes('strav') || rc.includes('dining') || rc.includes('cafe') || rc.includes('kavarn') || rc.includes('food & drink') || rc.includes('food and drink')) return 'Dining & Cafes';
+    if (rc.includes('doprav') || rc.includes('cestov') || rc.includes('auto') || rc.includes('pohonne') || rc.includes('transport') || rc.includes('travel') || rc.includes('fuel') || rc.includes('transit')) return 'Transport & Mobility';
+    if (rc.includes('bydlen') || rc.includes('domacnost') || rc.includes('energi') || rc.includes('najem') || rc.includes('telekom') || rc.includes('housing') || rc.includes('utilities') || rc.includes('bills') || rc.includes('rent')) return 'Housing';
+    if (rc.includes('zdravi') || rc.includes('lekarn') || rc.includes('droger') || rc.includes('krasa') || rc.includes('sport') || rc.includes('health') || rc.includes('medical') || rc.includes('pharmacy') || rc.includes('wellness') || rc.includes('fitness')) return 'Health & Wellness';
+    if (rc.includes('predplatn') || rc.includes('subscri') || rc.includes('media') || rc.includes('streaming')) return 'Subscriptions';
+    if (rc.includes('nakup') || rc.includes('oblec') || rc.includes('elektronik') || rc.includes('zabav') || rc.includes('volny cas') || rc.includes('kultura') || rc.includes('shop') || rc.includes('retail') || rc.includes('clothing') || rc.includes('entertainment') || rc.includes('hobby')) return 'Shopping';
+    if (rc.includes('poplat') || rc.includes('dan') || rc.includes('pojist') || rc.includes('tax') || rc.includes('fee') || rc.includes('insurance')) return 'Taxes & Bank Fees';
+    if (rc.includes('invest') || rc.includes('penz') || rc.includes('sporen')) return 'Investments';
+    if (rc.includes('prevod') || rc.includes('transfer')) return 'Transfers';
+    return null;
+  }
 
   const Parser = {
     /**
@@ -83,7 +229,7 @@
     extractLearningKeys(tx) {
       if (!tx || typeof tx !== 'object') return [];
       const dir = Number(tx.amount) > 0 ? 'income' : 'expense';
-      const norm = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+      const norm = (v) => normalizeText(v);
       const isSpecific = (s) => s.length > 1 && !GENERIC_RULE_TERMS.has(s);
 
       const merchant = norm(tx.merchant);
@@ -91,7 +237,9 @@
       const cpName = norm(tx.counterpartyName);
       const desc = norm(tx.description);
       const notes = norm(tx.notes || tx.note);
-      const isReimbOrRefund = /(?<![\p{L}\p{N}_])(expense|expenses|refund|bonus|odměna|odmena|vrácení|vraceni|návrat|navrat|reklamace)(?![\p{L}\p{N}_])/iu.test(`${desc} ${notes}`);
+      const merchantStem = normalizeMerchantStem(tx.merchant);
+      const cpStem = normalizeMerchantStem(tx.counterpartyName);
+      const isReimbOrRefund = /(?<![\p{L}\p{N}_])(expense|expenses|refund|bonus|odmena|vraceni|navrat|reklamace)(?![\p{L}\p{N}_])/iu.test(`${desc} ${notes}`);
       const subScope = isReimbOrRefund ? ':reimb' : '';
 
       const keys = [];
@@ -116,6 +264,12 @@
       if (cpAcc) {
         keys.push(`${dir}${subScope}:cpacc:${cpAcc}`);
       }
+      if (merchantStem.length >= 4 && isSpecific(merchantStem)) {
+        keys.push(`${dir}${subScope}:stem:${merchantStem}`);
+      }
+      if (cpStem.length >= 4 && isSpecific(cpStem) && cpStem !== merchantStem) {
+        keys.push(`${dir}${subScope}:cpstem:${cpStem}`);
+      }
       return keys;
     },
 
@@ -129,9 +283,17 @@
     learnCategory(tx, category, targetStore = null) {
       if (!tx || !category || typeof category !== 'string') return this.learnedRules;
       const cleanCat = category.trim();
-      if (!cleanCat || cleanCat === 'Internal Transfer') return this.learnedRules;
+      if (!cleanCat) return this.learnedRules;
 
       const keys = this.extractLearningKeys(tx);
+      // For Internal Transfers with a counterparty account, also learn the opposite direction
+      if (cleanCat === 'Internal Transfer') {
+        const cpAcc = normalizeText(tx.counterpartyAccount);
+        if (cpAcc) {
+          const oppDir = Number(tx.amount) > 0 ? 'expense' : 'income';
+          keys.push(`${oppDir}:cpacc:${cpAcc}`);
+        }
+      }
       for (const key of keys) {
         this.learnedRules[key] = cleanCat;
         if (targetStore && typeof targetStore === 'object') {
@@ -139,6 +301,267 @@
         }
       }
       return targetStore || this.learnedRules;
+    },
+
+    /**
+     * Find candidate transactions similar to `sourceTx` based on:
+     * - Source account (account number / account name)
+     * - Payment details (counterparty account, merchant/counterparty name & stem, payment amount, payment type)
+     * - Description & notes (exact, date/number-stripped stem, and meaningful keyword overlap)
+     *
+     * Returns candidates sorted by match strength so the UI can ask the user with checkboxes
+     * which transactions should be recategorized to `category`.
+     * @param {Object} sourceTx
+     * @param {string} category
+     * @param {Array<Object>} transactions
+     * @param {string|null} [previousCategory]
+     * @returns {Array<{ tx: Object, score: number, reasons: Array<string>, defaultChecked: boolean, wasManuallyEdited: boolean }>}
+     */
+    findSimilarTransactions(sourceTx, category, transactions, previousCategory = null) {
+      if (!sourceTx || !category || typeof category !== 'string' || !Array.isArray(transactions)) {
+        return [];
+      }
+      const cleanCat = category.trim();
+      if (!cleanCat) return [];
+
+      const srcDir = Number(sourceTx.amount) > 0 ? 'income' : 'expense';
+      const srcAbsAmt = Math.abs(Number(sourceTx.amount) || 0);
+      const srcCurr = String(sourceTx.currency || 'CZK').trim().toUpperCase();
+      const targetInternal = cleanCat === 'Internal Transfer';
+      const allowBothDirections = targetInternal;
+
+      const isSpecific = (s) => Boolean(s && s.length > 1 && !GENERIC_RULE_TERMS.has(s));
+      const isStrongStem = (s) => Boolean(s && s.length >= 4 && !GENERIC_RULE_TERMS.has(s));
+
+      const DESC_STOP_WORDS = new Set([
+        'platba', 'kartou', 'uhrada', 'prevod', 'odchozi', 'prichozi', 'okamzita', 'tuzemska',
+        'zahranicni', 'trvaly', 'prikaz', 'inkaso', 'sepa', 'bank', 'payment', 'transfer',
+        'card', 'incoming', 'outgoing', 'instant', 'wire', 'direct', 'debit', 'standing', 'order',
+        'the', 'for', 'and', 'from', 'with', 'pro', 'za', 'od', 'na', 'do', 've', 'ze', 'ke',
+        'mesic', 'month', 'monthly', 'date', 'datum', 'cislo', 'ref', 'var', 'sym', 'vs', 'ks', 'ss'
+      ]);
+
+      const cleanDescStem = (str) => {
+        let s = normalizeText(str);
+        if (!s) return '';
+        // Strip leading generic bank transaction type prefixes
+        s = s.replace(/^(odchozi|prichozi)\s+(okamzita\s+)?(uhrada|platba)\s*[-:]*\s*/i, '');
+        s = s.replace(/^(platba\s+kartou|trvaly\s+prikaz|inkaso|card\s+payment|incoming\s+transfer|outgoing\s+transfer)\s*[-:]*\s*/i, '');
+        // Strip dates (YYYY-MM-DD, DD.MM.YYYY, MM/YYYY, etc.), numbers, and punctuation
+        s = s.replace(/\b\d{1,4}[\.\/\-]\d{1,2}([\.\/\-]\d{2,4})?\b/g, ' ');
+        s = s.replace(/[^a-z0-9\s]/g, ' ');
+        s = s.replace(/\b\d+[a-z0-9]*\b/g, ' ');
+        s = s.replace(/\s+/g, ' ').trim();
+        return s;
+      };
+
+      const extractTokens = (str) => {
+        const stem = cleanDescStem(str);
+        if (!stem) return new Set();
+        const out = new Set();
+        for (const w of stem.split(' ')) {
+          if (w.length >= 3 && !DESC_STOP_WORDS.has(w)) {
+            out.add(w);
+          }
+        }
+        return out;
+      };
+
+      const srcAccNum = normalizeText(sourceTx.account).replace(/\s+/g, '');
+      const srcAccName = normalizeText(sourceTx.accountName);
+      const srcCpAcc = normalizeText(sourceTx.counterpartyAccount).replace(/\s+/g, '');
+      const srcMerchant = normalizeText(sourceTx.merchant);
+      const srcCpName = normalizeText(sourceTx.counterpartyName);
+      const srcMerchantStem = normalizeMerchantStem(sourceTx.merchant);
+      const srcCpStem = normalizeMerchantStem(sourceTx.counterpartyName);
+      const srcRawType = normalizeText(sourceTx.rawTxType);
+
+      const srcDescRaw = normalizeText(sourceTx.description);
+      const srcNotesRaw = normalizeText(sourceTx.notes || sourceTx.note);
+      const srcDescFull = [sourceTx.description, sourceTx.notes || sourceTx.note].filter(Boolean).join(' ');
+      const srcDescStem = cleanDescStem(srcDescFull);
+      const srcDescTokens = extractTokens(srcDescFull);
+
+      const prevCatNorm = previousCategory ? String(previousCategory).trim() : null;
+      const candidates = [];
+
+      for (const other of transactions) {
+        if (!other || other.isDeleted || other.id === sourceTx.id) continue;
+
+        // Skip transactions already in the exact target category & internal state
+        if (String(other.category || '').trim() === cleanCat && Boolean(other.isInternal) === targetInternal) {
+          continue;
+        }
+
+        const otherDir = Number(other.amount) > 0 ? 'income' : 'expense';
+        if (!allowBothDirections && otherDir !== srcDir) continue;
+
+        // 1. Source Account comparison
+        const otherAccNum = normalizeText(other.account).replace(/\s+/g, '');
+        const otherAccName = normalizeText(other.accountName);
+        const sameSourceAccount = Boolean(
+          (srcAccNum && otherAccNum && srcAccNum === otherAccNum) ||
+          (!srcAccNum && !otherAccNum && srcAccName && otherAccName && srcAccName === otherAccName) ||
+          (srcAccName && otherAccName && srcAccName === otherAccName && (!srcAccNum || !otherAccNum))
+        );
+
+        // 2. Top-priority Merchant & Destination Account comparisons + Payment comparisons
+        const otherCpAcc = normalizeText(other.counterpartyAccount).replace(/\s+/g, '');
+        const otherMerchantCompact = normalizeText(other.merchant).replace(/\s+/g, '');
+        const srcMerchantCompact = normalizeText(sourceTx.merchant).replace(/\s+/g, '');
+        const sameCounterpartyAcc = Boolean(
+          (srcCpAcc && otherCpAcc && srcCpAcc === otherCpAcc) ||
+          (srcCpAcc && otherMerchantCompact && srcCpAcc === otherMerchantCompact) ||
+          (otherCpAcc && srcMerchantCompact && otherCpAcc === srcMerchantCompact)
+        );
+
+        const otherMerchant = normalizeText(other.merchant);
+        const otherCpName = normalizeText(other.counterpartyName);
+        const sameMerchantExact = Boolean(
+          (isSpecific(srcMerchant) && otherMerchant && srcMerchant === otherMerchant) ||
+          (isSpecific(srcCpName) && otherCpName && srcCpName === otherCpName) ||
+          (isSpecific(srcMerchant) && otherCpName && srcMerchant === otherCpName) ||
+          (isSpecific(srcCpName) && otherMerchant && srcCpName === otherMerchant)
+        );
+
+        const otherMerchantStem = normalizeMerchantStem(other.merchant);
+        const otherCpStem = normalizeMerchantStem(other.counterpartyName);
+        const sameMerchantStem = !sameMerchantExact && Boolean(
+          (isStrongStem(srcMerchantStem) && otherMerchantStem && srcMerchantStem === otherMerchantStem) ||
+          (isStrongStem(srcCpStem) && otherCpStem && srcCpStem === otherCpStem) ||
+          (isStrongStem(srcMerchantStem) && otherCpStem && srcMerchantStem === otherCpStem) ||
+          (isStrongStem(srcCpStem) && otherMerchantStem && srcCpStem === otherMerchantStem)
+        );
+
+        const otherAbsAmt = Math.abs(Number(other.amount) || 0);
+        const otherCurr = String(other.currency || 'CZK').trim().toUpperCase();
+        const samePaymentAmount = Boolean(
+          srcAbsAmt >= 1 &&
+          otherAbsAmt >= 1 &&
+          srcCurr === otherCurr &&
+          otherDir === srcDir &&
+          (Math.abs(srcAbsAmt - otherAbsAmt) / Math.max(srcAbsAmt, otherAbsAmt)) <= 0.02
+        );
+
+        const otherRawType = normalizeText(other.rawTxType);
+        const samePaymentType = Boolean(srcRawType && otherRawType && srcRawType === otherRawType);
+
+        // 3. Description & notes comparisons
+        const otherDescRaw = normalizeText(other.description);
+        const otherNotesRaw = normalizeText(other.notes || other.note);
+        const sameDescriptionExact = Boolean(
+          (isSpecific(srcDescRaw) && otherDescRaw && srcDescRaw === otherDescRaw) ||
+          (isSpecific(srcNotesRaw) && otherNotesRaw && srcNotesRaw === otherNotesRaw)
+        );
+
+        const otherDescFull = [other.description, other.notes || other.note].filter(Boolean).join(' ');
+        const otherDescStem = cleanDescStem(otherDescFull);
+        const sameDescriptionStem = !sameDescriptionExact && Boolean(
+          isStrongStem(srcDescStem) && otherDescStem && srcDescStem === otherDescStem
+        );
+
+        let similarDescriptionTokens = false;
+        if (!sameDescriptionExact && !sameDescriptionStem && srcDescTokens.size > 0) {
+          const otherDescTokens = extractTokens(otherDescFull);
+          if (otherDescTokens.size > 0) {
+            let sharedCount = 0;
+            let maxSharedLen = 0;
+            for (const w of srcDescTokens) {
+              if (otherDescTokens.has(w)) {
+                sharedCount++;
+                if (w.length > maxSharedLen) maxSharedLen = w.length;
+              }
+            }
+            const unionSize = srcDescTokens.size + otherDescTokens.size - sharedCount;
+            const jaccard = unionSize > 0 ? sharedCount / unionSize : 0;
+            if (sharedCount >= 2 || (sharedCount >= 1 && jaccard >= 0.5 && maxSharedLen >= 4)) {
+              similarDescriptionTokens = true;
+            }
+          }
+        }
+
+        // Mandatory gate: only suggest transactions with the same Merchant or Destination account
+        const hasSameMerchantOrDestination = Boolean(sameCounterpartyAcc || sameMerchantExact || sameMerchantStem);
+        if (!hasSameMerchantOrDestination) continue;
+
+        let score = 0;
+        const reasons = [];
+        const isTopPriority = true;
+
+        // Top priority: Destination account & Merchant
+        if (sameCounterpartyAcc) { score += 6; reasons.push('Destination account'); }
+        if (sameMerchantExact) { score += 5; reasons.push('Same merchant'); }
+        else if (sameMerchantStem) { score += 4; reasons.push('Similar merchant'); }
+
+        // Secondary ranking criteria: Description, Payment amount/type, Source account
+        if (sameDescriptionExact) { score += 3; reasons.push('Same description'); }
+        else if (sameDescriptionStem) { score += 2.5; reasons.push('Similar description'); }
+        else if (similarDescriptionTokens) { score += 2; reasons.push('Matching description'); }
+        if (samePaymentAmount) { score += 2; reasons.push('Same payment amount'); }
+        if (sameSourceAccount) { score += 1; reasons.push('Source account'); }
+        if (samePaymentType && (sameSourceAccount || samePaymentAmount || similarDescriptionTokens)) {
+          score += 1;
+          reasons.push('Payment type');
+        }
+
+        const otherCat = String(other.category || '').trim();
+        const wasManuallyEdited = Boolean(
+          other.isEdited &&
+          otherCat &&
+          otherCat !== 'Other' &&
+          otherCat !== 'Transfers' &&
+          (!prevCatNorm || otherCat !== prevCatNorm)
+        );
+
+        // Pre-check strong unedited matches; show previously edited rows unchecked so user decides
+        const defaultChecked = !wasManuallyEdited && (isTopPriority || score >= 3);
+
+        candidates.push({
+          tx: other,
+          score,
+          isTopPriority,
+          reasons,
+          defaultChecked,
+          wasManuallyEdited
+        });
+      }
+
+      candidates.sort((a, b) => {
+        if (a.defaultChecked !== b.defaultChecked) return a.defaultChecked ? -1 : 1;
+        if (a.isTopPriority !== b.isTopPriority) return a.isTopPriority ? -1 : 1;
+        if (b.score !== a.score) return b.score - a.score;
+        return String(b.tx.date || '').localeCompare(String(a.tx.date || ''));
+      });
+
+      return candidates;
+    },
+
+    /**
+     * Retroactively apply a user-assigned category to matching similar existing transactions.
+     * Kept as a programmatic helper; interactive UI uses `findSimilarTransactions` + user confirmation.
+     * @param {Object} sourceTx
+     * @param {string} category
+     * @param {Array<Object>} transactions
+     * @param {string|null} [previousCategory]
+     * @returns {Array<Object>} List of updated sibling transactions
+     */
+    applyCategoryToSimilarTransactions(sourceTx, category, transactions, previousCategory = null) {
+      const cleanCat = typeof category === 'string' ? category.trim() : '';
+      if (!cleanCat) return [];
+      const targetInternal = cleanCat === 'Internal Transfer';
+      const candidates = this.findSimilarTransactions(sourceTx, cleanCat, transactions, previousCategory);
+      const updated = [];
+      for (const item of candidates) {
+        if (!item.defaultChecked) continue;
+        const other = item.tx;
+        other.category = cleanCat;
+        other.isInternal = targetInternal;
+        other.isInvestmentTransfer = cleanCat === 'Investments'
+          ? true
+          : (!targetInternal && this.isInvestmentTransfer(other));
+        updated.push(other);
+      }
+      return updated;
     },
 
     /**
@@ -164,6 +587,180 @@
         }
       }
       return null;
+    },
+
+    /**
+     * Identify distinct accounts present in a batch of parsed transactions.
+     * Used to prompt the user to label accounts when multiple accounts are detected.
+     * @param {Array<Object>} transactions
+     * @param {Object} [savedLabels] - Previously saved { [accountKey]: { mode, label, accountType } }
+     * @returns {Array<Object>} Ordered account descriptors
+     */
+    extractIdentifiableAccounts(transactions, savedLabels = null) {
+      if (!Array.isArray(transactions) || transactions.length === 0) return [];
+      const groups = new Map();
+
+      for (const tx of transactions) {
+        if (!tx || typeof tx !== 'object') continue;
+        const rawAcc = String(tx.account || '').trim();
+        const rawName = String(tx.accountName || '').trim();
+        const accountKey = rawAcc || rawName;
+        if (!accountKey) continue;
+
+        if (!groups.has(accountKey)) {
+          groups.set(accountKey, {
+            accountKey,
+            hasAccountNumber: Boolean(rawAcc),
+            rawAccountName: rawName,
+            detectedType: tx.accountType || 'main',
+            txCount: 0,
+            currencies: new Set(),
+            sampleMerchants: [],
+            minDate: '',
+            maxDate: ''
+          });
+        }
+        const entry = groups.get(accountKey);
+        entry.txCount += 1;
+        if (tx.currency) entry.currencies.add(String(tx.currency).trim().toUpperCase());
+        if (tx.date && /^\d{4}-\d{2}-\d{2}$/.test(tx.date)) {
+          if (!entry.minDate || tx.date < entry.minDate) entry.minDate = tx.date;
+          if (!entry.maxDate || tx.date > entry.maxDate) entry.maxDate = tx.date;
+        }
+        const sample = String(tx.merchant || tx.counterpartyName || tx.description || '').trim();
+        if (sample && entry.sampleMerchants.length < 3 && !entry.sampleMerchants.includes(sample)) {
+          entry.sampleMerchants.push(sample);
+        }
+      }
+
+      const saved = (savedLabels && typeof savedLabels === 'object') ? savedLabels : {};
+      const accounts = [];
+      for (const entry of groups.values()) {
+        const prev = saved[entry.accountKey];
+        let suggestedMode = 'checking';
+        let suggestedLabel = 'Checking';
+        if (prev && typeof prev === 'object' && prev.label) {
+          suggestedMode = prev.mode === 'saving' || prev.mode === 'checking' || prev.mode === 'custom'
+            ? prev.mode
+            : 'custom';
+          suggestedLabel = String(prev.label).trim();
+        } else if (entry.detectedType === 'savings' || normalizeText(entry.rawAccountName).includes('saving') || normalizeText(entry.rawAccountName).includes('spor')) {
+          suggestedMode = 'saving';
+          suggestedLabel = 'Savings';
+        } else if (entry.detectedType === 'credit' || normalizeText(entry.rawAccountName).includes('credit')) {
+          suggestedMode = 'custom';
+          suggestedLabel = 'Credit Card';
+        }
+
+        accounts.push({
+          accountKey: entry.accountKey,
+          hasAccountNumber: entry.hasAccountNumber,
+          rawAccountName: entry.rawAccountName,
+          detectedType: entry.detectedType,
+          txCount: entry.txCount,
+          currencies: Array.from(entry.currencies),
+          dateRange: entry.minDate && entry.maxDate
+            ? (entry.minDate === entry.maxDate ? entry.minDate : `${entry.minDate} to ${entry.maxDate}`)
+            : '',
+          sampleMerchants: entry.sampleMerchants,
+          suggestedMode,
+          suggestedLabel
+        });
+      }
+
+      accounts.sort((a, b) => b.txCount - a.txCount);
+      return accounts;
+    },
+
+    /**
+     * Apply user-chosen account labels to a batch of transactions and automatically
+     * flag transfers between the user's own identified accounts as Internal Transfers.
+     * @param {Array<Object>} transactions
+     * @param {Object} labelAssignments - { [accountKey]: { mode: 'checking'|'saving'|'custom', label: string } }
+     * @param {Array<string>} [knownOwnAccountKeys] - Additional known own account identifiers
+     * @returns {{ updatedCount: number, internalDetectedCount: number, normalizedLabels: Object }}
+     */
+    applyAccountLabels(transactions, labelAssignments = {}, knownOwnAccountKeys = []) {
+      const normalizedLabels = {};
+      const ownAccountNormSet = new Set();
+
+      const registerOwnKey = (k) => {
+        const n = normalizeText(k);
+        if (n && n.length >= 4 && !GENERIC_RULE_TERMS.has(n)) {
+          ownAccountNormSet.add(n);
+          // Also index digits-only version for bank account matching (e.g. with/without leading zeros or spaces)
+          const compact = n.replace(/\s+/g, '');
+          if (compact.length >= 4) ownAccountNormSet.add(compact);
+        }
+      };
+
+      if (Array.isArray(knownOwnAccountKeys)) {
+        knownOwnAccountKeys.forEach(registerOwnKey);
+      }
+
+      for (const [key, cfg] of Object.entries(labelAssignments || {})) {
+        if (!cfg || typeof cfg !== 'object') continue;
+        const mode = cfg.mode === 'saving' || cfg.mode === 'checking' || cfg.mode === 'custom'
+          ? cfg.mode
+          : 'custom';
+        let label = String(cfg.label || '').trim();
+        let accountType = 'main';
+
+        if (mode === 'checking') {
+          label = 'Checking';
+          accountType = 'main';
+        } else if (mode === 'saving') {
+          label = 'Savings';
+          accountType = 'savings';
+        } else {
+          if (!label) label = key;
+          const lower = normalizeText(label);
+          if (lower.includes('credit') || lower.includes('kredit') || lower.includes('card')) {
+            accountType = 'credit';
+          } else if (lower.includes('saving') || lower.includes('spor')) {
+            accountType = 'savings';
+          } else {
+            accountType = 'main';
+          }
+        }
+
+        normalizedLabels[key] = { mode, label, accountType };
+        registerOwnKey(key);
+      }
+
+      let updatedCount = 0;
+      let internalDetectedCount = 0;
+
+      if (Array.isArray(transactions)) {
+        for (const tx of transactions) {
+          if (!tx || typeof tx !== 'object') continue;
+          const rawAcc = String(tx.account || '').trim();
+          const rawName = String(tx.accountName || '').trim();
+          const key = rawAcc || rawName;
+          const assigned = normalizedLabels[key];
+
+          if (assigned) {
+            tx.accountName = assigned.label;
+            tx.accountType = assigned.accountType;
+            updatedCount++;
+          }
+
+          // Auto-flag transfers between two distinct own accounts as Internal Transfer
+          if (!tx.isInternal && ownAccountNormSet.size >= 2) {
+            const cpAcc = normalizeText(tx.counterpartyAccount);
+            const cpCompact = cpAcc.replace(/\s+/g, '');
+            const txAccNorm = normalizeText(rawAcc).replace(/\s+/g, '');
+            if (cpCompact && cpCompact !== txAccNorm && (ownAccountNormSet.has(cpAcc) || ownAccountNormSet.has(cpCompact))) {
+              tx.isInternal = true;
+              tx.category = 'Internal Transfer';
+              tx.isInvestmentTransfer = false;
+              internalDetectedCount++;
+            }
+          }
+        }
+      }
+
+      return { updatedCount, internalDetectedCount, normalizedLabels };
     },
 
     /**
@@ -456,6 +1053,7 @@
         const rawMerchant = (row['Název Obchodníka'] || row['Název obchodníka'] || row['Merchant'] || row['Payee'] || '').trim();
         const description = (row['Popis/Místo transakce'] || row['Description'] || row['Memo'] || row['Narrative'] || '').trim();
         const rawTxType = (row['Typ transakce'] || row['Type'] || '').trim();
+        const rawCategory = (row['Kategorie transakce'] || row['Kategorie'] || row['Category'] || '').trim();
         const notes = (row['Vlastní poznámka'] || row['Notes'] || row['Note'] || '').trim();
         const city = (row['Město'] || row['City'] || '').trim();
 
@@ -491,6 +1089,7 @@
           merchant,
           description: description || rawTxType,
           rawTxType,
+          rawCategory,
           category: 'Other',
           isInternal: false,
           notes,
@@ -502,6 +1101,9 @@
         // Determine if internal transfer
         tx.isInternal = this.isInternalTransfer(tx, row);
         tx.category = this.categorizeTransaction(tx, customRules);
+        if (tx.category === 'Internal Transfer') {
+          tx.isInternal = true;
+        }
         tx.isInvestmentTransfer = this.isInvestmentTransfer(tx);
 
         return tx;
@@ -536,7 +1138,7 @@
         const message = (row['Zpráva'] || row['Description'] || row['Memo'] || row['Narrative'] || '').trim();
         const bankNote = (row['Poznámka'] || row['Notes'] || '').trim();
         const rawTxType = (row['Typ transakce'] || row['Type'] || '').trim();
-        const rawCategory = (row['Kategorie transakce'] || row['Category'] || '').trim();
+        const rawCategory = (row['Kategorie transakce'] || row['Kategorie'] || row['Category'] || '').trim();
         const vs = (row['VS'] || '').trim();
         const ks = (row['KS'] || '').trim();
         const city = (row['Město'] || row['City'] || '').trim();
@@ -599,6 +1201,9 @@
 
         tx.isInternal = this.isInternalTransfer(tx, row);
         tx.category = this.categorizeTransaction(tx, customRules);
+        if (tx.category === 'Internal Transfer') {
+          tx.isInternal = true;
+        }
         tx.isInvestmentTransfer = this.isInvestmentTransfer(tx);
 
         return tx;
@@ -624,7 +1229,7 @@
 
       const isCard = tx.accountType === 'credit';
       if (isCard) return false;
-      const text = [
+      const text = normalizeText([
         tx.counterpartyAccount,
         tx.counterpartyName,
         tx.merchant,
@@ -632,9 +1237,9 @@
         tx.notes,
         tx.rawTxType,
         tx.rawCategory
-      ].filter(Boolean).join(' ').toLowerCase();
+      ].filter(Boolean).join(' '));
 
-      return INV_KEYWORDS.some(k => text.includes(k));
+      return matchInvestments(text);
     },
 
     /**
@@ -712,7 +1317,7 @@
         return 'Internal Transfer';
       }
 
-      const text = [
+      const text = normalizeText([
         tx.merchant,
         tx.description,
         tx.notes,
@@ -720,23 +1325,32 @@
         tx.counterpartyAccount,
         tx.rawTxType,
         tx.rawCategory
-      ].filter(Boolean).join(' ').toLowerCase();
+      ].filter(Boolean).join(' '));
+      const rawTypeNorm = normalizeText(tx.rawTxType);
+      const rawCatNorm = normalizeText(tx.rawCategory);
 
       // Income (External inflows: Salary, Transfers, Interest, Other)
       if (Number(tx.amount) > 0) {
         // 1. Interest
-        if (tx.rawCategory === 'Úrok' || tx.rawCategory === 'Urok' ||
-            tx.rawTxType === 'Kladný úrok' || tx.rawTxType === 'Kladny urok' ||
-            text.includes('kladný úrok') || text.includes('kladny urok') ||
-            text.includes('úrok') || text.includes('urok') ||
+        if (rawCatNorm === 'urok' ||
+            rawTypeNorm === 'kladny urok' ||
+            text.includes('kladny urok') ||
+            /(^|[^a-z0-9])urok($|[^a-z0-9])/.test(text) ||
             text.includes('interest')) {
           return 'Interest';
         }
 
-        // 2. Salary (payroll excluding expense reimbursements)
-        if (!text.includes('expense') && (
+        // 2. Salary (payroll excluding expense reimbursements, refunds, cashbacks, dividends)
+        const isNotSalary =
+          text.includes('expense') ||
+          text.includes('refund') ||
+          text.includes('cashback') ||
+          text.includes('vraceni') ||
+          text.includes('reklamace') ||
+          text.includes('dividend');
+        if (!isNotSalary && (
             text.includes('salary') ||
-            text.includes('výplata') || text.includes('vyplata') ||
+            text.includes('vyplata') ||
             text.includes('mzda') ||
             text.includes('payroll') ||
             text.includes('wages'))) {
@@ -746,88 +1360,106 @@
         // 3. Transfers (person-to-person, Revolut, FX conversions, incoming bank transfers)
         const isRefundOrBonus =
           text.includes('bonus') ||
-          text.includes('odměna') || text.includes('odmena') ||
+          text.includes('odmena') ||
           text.includes('vklad hotovosti') ||
           text.includes('expense') ||
           text.includes('refund') ||
-          text.includes('vrácení') || text.includes('vraceni') ||
-          text.includes('návrat') || text.includes('navrat') ||
-          text.includes('reklamace');
+          text.includes('vraceni') ||
+          text.includes('navrat') ||
+          text.includes('reklamace') ||
+          text.includes('cashback');
 
         if (!isRefundOrBonus && (
             text.includes('sent from revolut') ||
             text.includes('revolut') ||
+            text.includes('wise') ||
             text.includes('konverze') ||
-            text.includes('směnárna') || text.includes('smenarna') ||
+            text.includes('smenarna') ||
             text.includes('paypal') ||
             text.includes('transfer') ||
-            text.includes('převod') || text.includes('prevod') ||
-            text.includes('příchozí úhrada') || text.includes('prichozi uhrada') ||
-            text.includes('příchozí okamžitá úhrada') || text.includes('prichozi okamzita uhrada') ||
-            tx.rawTxType === 'Příchozí úhrada' || tx.rawTxType === 'Příchozí okamžitá úhrada')) {
+            text.includes('prevod') ||
+            text.includes('prichozi uhrada') ||
+            text.includes('prichozi okamzita uhrada') ||
+            rawTypeNorm === 'prichozi uhrada' || rawTypeNorm === 'prichozi okamzita uhrada')) {
           return 'Transfers';
         }
+
+        const mappedIncomeCat = mapBankRawCategory(tx.rawCategory, tx.amount);
+        if (mappedIncomeCat) return mappedIncomeCat;
 
         // 4. Other positive inflows (bonuses, cash deposits, expense reimbursements, card refunds)
         return 'Other';
       }
 
-      // Housing (Rent, Utilities, Internet)
-      if (text.includes('rent') ||
-          text.includes('nájem') || text.includes('najem') ||
-          text.includes('utilities') || text.includes('energie') ||
-          text.includes('electricity') || text.includes('elektřina') || text.includes('elektrina') ||
-          text.includes('broadband') || text.includes('internet')) {
-        return 'Housing';
-      }
-
-      // Investments (brokerages, ETFs, pension funds)
+      // Investments (brokerages, ETFs, pension funds — non-card outflows)
       const isCardTx = tx && tx.accountType === 'credit';
-      if (!isCardTx && (
-          text.includes('penzijní společnost') ||
-          INV_KEYWORDS.some(k => text.includes(k)))) {
+      if (!isCardTx && matchInvestments(text)) {
         return 'Investments';
       }
 
-      // Subscriptions
-      if (SUB_KEYWORDS.some(k => text.includes(k))) {
-        return 'Subscriptions';
-      }
-
-      // Food Delivery
-      if (DELIVERY_KEYWORDS.some(k => text.includes(k))) {
+      // Food Delivery (checked before Dining & Transport so "Uber Eats" / "Bolt Food" don't hit Transport)
+      if (matchDelivery(text)) {
         return 'Food Delivery';
       }
 
       // Groceries
-      if (GROC_KEYWORDS.some(k => text.includes(k))) {
+      if (matchGroceries(text)) {
         return 'Groceries';
       }
 
+      // Health & Wellness (checked before Shopping so pharmacies/drugstores like DM/Rossmann/Notino classify properly)
+      if (matchHealth(text)) {
+        return 'Health & Wellness';
+      }
+
+      // Subscriptions (checked before Housing/Shopping so Netflix/Spotify/Apple/ChatGPT classify properly)
+      if (matchSubscriptions(text)) {
+        return 'Subscriptions';
+      }
+
+      // Housing (Rent, Mortgage, Utilities, Telecom/Internet)
+      if (matchHousing(text)) {
+        return 'Housing';
+      }
+
       // Dining & Cafes
-      if (DINING_KEYWORDS.some(k => text.includes(k))) {
+      if (matchDining(text)) {
         return 'Dining & Cafes';
       }
 
       // Transport & Mobility
-      if (TRANS_KEYWORDS.some(k => text.includes(k))) {
+      if (matchTransport(text)) {
         return 'Transport & Mobility';
       }
 
       // Shopping & Discretionary
-      if (SHOP_KEYWORDS.some(k => text.includes(k))) {
+      if (matchShopping(text)) {
         return 'Shopping';
       }
 
       // Taxes & Bank Fees
-      if (text.includes('daň') || text.includes('dan') ||
-          text.includes('poplatek') || text.includes('srážková daň')) {
+      if (matchTaxFee(text)) {
         return 'Taxes & Bank Fees';
       }
 
-      // Health & Wellness
-      if (HEALTH_KEYWORDS.some(k => text.includes(k))) {
-        return 'Health & Wellness';
+      // Fallback 1: Bank-provided CSV category column mapping
+      const mappedRawCat = mapBankRawCategory(tx.rawCategory, tx.amount);
+      if (mappedRawCat) {
+        return mappedRawCat;
+      }
+
+      // Fallback 2: Outgoing P2P / FX / bank transfers without merchant keyword match
+      if (!isCardTx && (
+          text.includes('revolut') ||
+          text.includes('wise') ||
+          text.includes('paypal') ||
+          text.includes('konverze') ||
+          text.includes('smenarna') ||
+          rawTypeNorm.includes('odchozi uhrada') ||
+          rawTypeNorm.includes('odchozi okamzita uhrada') ||
+          rawTypeNorm.includes('trvaly prikaz') ||
+          rawTypeNorm.includes('sepa'))) {
+        return 'Transfers';
       }
 
       return 'Other';

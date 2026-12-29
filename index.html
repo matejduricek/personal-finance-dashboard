@@ -250,7 +250,7 @@
             <!-- Left: Discretionary Spending Breakdown -->
             <div style="background: var(--bg-surface-elevated); border: 1px solid var(--border-color); border-radius: 0.75rem; padding: 1.15rem;">
               <h3 style="font-size: 0.95rem; font-weight: 700; margin: 0 0 0.85rem 0; color: var(--text-primary);">
-                Top Discretionary Spending Categories (Monthly Avg)
+                Spending Categories (Monthly Avg)
               </h3>
               <div id="habits-category-list" style="display: flex; flex-direction: column; gap: 0.75rem;">
                 <!-- Populated dynamically by app.js -->
@@ -617,6 +617,11 @@
           <!-- Row 2: Bulk Actions & Pagination Controls -->
           <div class="toolbar-actions-row">
             <div class="actions-left">
+              <button type="button" id="btn-bulk-edit" class="btn btn-sm btn-primary" disabled title="Bulk edit selected transactions">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                Bulk Edit
+                <span id="selected-edit-count" class="badge-count">0</span>
+              </button>
               <button type="button" id="btn-bulk-delete" class="btn btn-sm btn-danger" disabled title="Delete selected transactions">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
                 Bulk Delete
@@ -666,7 +671,10 @@
                     Account <span class="sort-icon" id="sort-icon-accountName"></span>
                   </th>
                   <th class="th-sortable" data-sort="merchant" data-sort-type="alpha">
-                    Merchant / Description <span class="sort-icon" id="sort-icon-merchant"></span>
+                    Merchant <span class="sort-icon" id="sort-icon-merchant"></span>
+                  </th>
+                  <th class="th-sortable" data-sort="description" data-sort-type="alpha">
+                    Description <span class="sort-icon" id="sort-icon-description"></span>
                   </th>
                   <th class="th-sortable" data-sort="category" data-sort-type="alpha">
                     Category <span class="sort-icon" id="sort-icon-category"></span>
@@ -1403,6 +1411,63 @@
         <div class="modal-footer">
           <button type="button" id="btn-cancel-modal" class="btn btn-secondary">Cancel</button>
           <button type="submit" id="btn-save-tx" class="btn btn-primary">Save Changes</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ========================================================
+       MODAL 1B: BULK EDIT TRANSACTIONS MODAL
+       ======================================================== -->
+  <div id="bulk-edit-tx-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-edit-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h3 id="bulk-edit-modal-title" class="modal-title">Bulk Edit Transactions</h3>
+          <p id="bulk-edit-subtitle" class="text-muted" style="font-size: 0.8rem; margin: 0.2rem 0 0 0;">Leave fields unchanged to keep existing values.</p>
+        </div>
+        <button type="button" id="btn-close-bulk-edit" class="btn-close-modal" aria-label="Close dialog">&times;</button>
+      </div>
+      <form id="bulk-edit-tx-form">
+        <div class="modal-body">
+          <div class="form-group">
+            <label for="bulk-edit-category">Category</label>
+            <select id="bulk-edit-category" class="form-select" style="width: 100%;">
+              <option value="__unchanged__">— Keep existing categories —</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="bulk-edit-internal">Transfer Type</label>
+            <select id="bulk-edit-internal" class="form-select" style="width: 100%;">
+              <option value="__unchanged__">— Keep existing transfer status —</option>
+              <option value="internal">Mark as Internal Transfer (exclude from spending/income)</option>
+              <option value="external">Mark as External Transaction (include in spending/income)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="bulk-edit-merchant">Merchant (optional)</label>
+            <input type="text" id="bulk-edit-merchant" class="form-input" placeholder="Leave blank to keep existing merchants" autocomplete="off">
+          </div>
+
+          <div class="form-group">
+            <label for="bulk-edit-notes">User Notes (optional)</label>
+            <input type="text" id="bulk-edit-notes" class="form-input" placeholder="Leave blank to keep existing notes" autocomplete="off">
+          </div>
+
+          <div class="form-group checkbox-group" style="margin-bottom: 0;">
+            <label class="checkbox-label" for="bulk-edit-propagate">
+              <input type="checkbox" id="bulk-edit-propagate" checked>
+              <span>Also apply chosen category to other similar unedited transactions</span>
+            </label>
+          </div>
+          <p id="bulk-edit-error" class="hidden" role="alert" style="color: var(--danger); font-size: 0.82rem; margin: 0.25rem 0 0 0;"></p>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="btn-cancel-bulk-edit" class="btn btn-secondary">Cancel</button>
+          <button type="button" id="btn-save-bulk-edit" class="btn btn-primary">Apply Changes</button>
         </div>
       </form>
     </div>
@@ -2296,6 +2361,70 @@
           <button type="button" id="btn-frw-finish" class="btn btn-primary hidden">Finish Setup</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- CSV Multi-Account Labeling Confirmation Wizard Modal -->
+  <div id="modal-csv-account-wizard" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="csv-acc-wizard-title" style="z-index: 1200;">
+    <div class="modal-content" style="max-width: 660px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="csv-acc-wizard-title" style="margin: 0;">Label Imported Accounts</h3>
+          <p id="csv-acc-wizard-subtitle" class="text-muted" style="margin: 0.2rem 0 0 0; font-size: 0.82rem;">Multiple accounts were detected in your CSV import. Choose how to label each account before importing.</p>
+        </div>
+        <button type="button" id="btn-close-csv-account-wizard" class="btn-close-modal" aria-label="Cancel account labeling">&times;</button>
+      </div>
+
+      <form id="form-csv-account-wizard">
+        <div class="modal-body" style="max-height: 62vh; overflow-y: auto;">
+          <div id="csv-acc-wizard-summary" style="margin-bottom: 1rem; padding: 0.65rem 0.85rem; border-radius: 8px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); font-size: 0.82rem; color: var(--text-secondary);"></div>
+          <div id="csv-account-wizard-list" style="display: flex; flex-direction: column; gap: 0.85rem;">
+            <!-- Dynamically populated per detected account -->
+          </div>
+          <div style="margin-top: 0.9rem; padding: 0.6rem 0.8rem; border-radius: 8px; background: rgba(56, 189, 248, 0.08); border: 1px solid rgba(56, 189, 248, 0.22); font-size: 0.78rem; color: var(--text-secondary);">
+            <strong>Smart tip:</strong> Your labels are remembered for future imports, and transfers between any of your identified accounts are automatically marked as <strong>Internal Transfer</strong>.
+          </div>
+        </div>
+
+        <div class="modal-footer" style="justify-content: space-between;">
+          <button type="button" id="btn-cancel-csv-account-wizard" class="btn btn-ghost">Cancel Import</button>
+          <button type="submit" id="btn-confirm-csv-account-wizard" class="btn btn-primary">Confirm &amp; Import</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Similar Transactions Recategorization Confirmation Modal -->
+  <div id="modal-similar-tx-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="similar-tx-modal-title" style="z-index: 1200;">
+    <div class="modal-content" style="max-width: 780px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="similar-tx-modal-title" style="margin: 0;">Recategorize Similar Transactions?</h3>
+          <p id="similar-tx-modal-subtitle" class="text-muted" style="margin: 0.2rem 0 0 0; font-size: 0.82rem;">Select which matching transactions should also be updated to this category.</p>
+        </div>
+        <button type="button" id="btn-close-similar-tx" class="btn-close-modal" aria-label="Close similar transactions dialog">&times;</button>
+      </div>
+
+      <form id="form-similar-tx-confirm">
+        <div class="modal-body" style="max-height: 62vh; overflow-y: auto;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.85rem; padding: 0.6rem 0.85rem; border-radius: 8px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color);">
+            <label style="display: inline-flex; align-items: center; gap: 0.5rem; cursor: pointer; font-size: 0.83rem; font-weight: 600; color: var(--text-primary); margin: 0;">
+              <input type="checkbox" id="similar-tx-select-all">
+              <span>Select all matching transactions</span>
+            </label>
+            <span id="similar-tx-selected-summary" class="text-muted" style="font-size: 0.8rem;">0 of 0 selected</span>
+          </div>
+
+          <div id="similar-tx-list" style="display: flex; flex-direction: column; gap: 0.55rem;">
+            <!-- Dynamically populated candidate transactions with checkboxes -->
+          </div>
+        </div>
+
+        <div class="modal-footer" style="justify-content: space-between;">
+          <button type="button" id="btn-skip-similar-tx" class="btn btn-ghost">Keep Only This One</button>
+          <button type="submit" id="btn-apply-similar-tx" class="btn btn-primary">Apply to Selected</button>
+        </div>
+      </form>
     </div>
   </div>
 

@@ -878,6 +878,393 @@
     },
 
     /**
+     * Automatically derive and synchronize recurring budget items (Fixed, Variable,
+     * Investments, Subscriptions) from imported CSV transactions.
+     * - Never overwrites user-created or manually edited (`isEdited`) recurring items.
+     * - Avoids duplicating items already tracked manually in the same group.
+     * - Respects `state.settings.dismissedAutoRecurringIds` when a user deletes an auto item.
+     * @param {Object} state - Full application state
+     * @returns {boolean} True if state.recurring was modified
+     */
+    syncFromTransactions(state) {
+      if (!state || typeof state !== 'object' || !Array.isArray(state.transactions)) {
+        return false;
+      }
+      state.recurring = Array.isArray(state.recurring) ? state.recurring : [];
+      const activeOutflows = state.transactions.filter(
+        t => t && !t.isDeleted && !t.isInternal && Number(t.amount) < 0 && String(t.category || '').trim() !== 'Internal Transfer'
+      );
+
+      const dismissedAuto = new Set(
+        Array.isArray(state.settings && state.settings.dismissedAutoRecurringIds)
+          ? state.settings.dismissedAutoRecurringIds
+          : []
+      );
+
+      const Models = (global.PFD && global.PFD.Models) || null;
+      const rates = state.exchangeRates || (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+      const defaultCurr = String((state.settings && state.settings.currency) || 'EUR').trim().toUpperCase();
+
+      const stripAccents = (str) => String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      const slugify = (str) => stripAccents(str).replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 48);
+
+      const toCzk = (amt, curr) => {
+        const c = String(curr || 'CZK').trim().toUpperCase();
+        if (c === 'CZK' || !Models || typeof Models.convertCurrency !== 'function') return amt;
+        return Models.convertCurrency(amt, c, 'CZK', rates);
+      };
+      const fromCzk = (amtCzk, curr) => {
+        const c = String(curr || 'CZK').trim().toUpperCase();
+        if (c === 'CZK' || !Models || typeof Models.convertCurrency !== 'function') return amtCzk;
+        return Models.convertCurrency(amtCzk, 'CZK', c, rates);
+      };
+
+      const cleanMerchantLabel = (tx) => {
+        const raw = String(tx.merchant || tx.counterpartyName || tx.description || '').trim();
+        if (!raw) return 'Recurring Expense';
+        let label = raw.replace(/^(sumup|gopay|comgate|paypal|sq|zettle|stripe|barion)\s*[\*\-:]+\s*/i, '').trim();
+        if (label.length > 42) label = label.slice(0, 42).trim();
+        return label || raw;
+      };
+
+      const normalizeStem = (str) => {
+        let s = stripAccents(str);
+        s = s.replace(/^(sumup|gopay|comgate|paypal|sq|zettle|stripe|barion)\s*[\*\-:]+\s*/i, '');
+        s = s.replace(/\b(s\.?\s*r\.?\s*o\.?|a\.?\s*s\.?|gmbh|ltd|llc|inc|corp|plc|cz|sk|eu|uk|us|de)\b/g, ' ');
+        s = s.replace(/[#*_/\\|,.;:()\[\]{}]+/g, ' ');
+        s = s.replace(/\b\d+[a-z0-9\-]*\b/g, ' ');
+        s = s.replace(/\b(praha|prague|brno|ostrava|plzen|bratislava|wien|vienna|berlin|london)\b/g, ' ');
+        return s.replace(/\s+/g, ' ').trim();
+      };
+
+      const inferCadence = (dates) => {
+        const uniq = Array.from(new Set(dates.filter(d => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)))).sort();
+        if (uniq.length < 2) return { cadence: 'monthly', divisor: 1 };
+        const gaps = [];
+        for (let i = 1; i < uniq.length; i++) {
+          const ms = new Date(`${uniq[i]}T12:00:00Z`).getTime() - new Date(`${uniq[i - 1]}T12:00:00Z`).getTime();
+          const days = Math.round(ms / (1000 * 60 * 60 * 24));
+          if (days > 5) gaps.push(days);
+        }
+        if (gaps.length === 0) return { cadence: 'monthly', divisor: 1 };
+        gaps.sort((a, b) => a - b);
+        const median = gaps[Math.floor(gaps.length / 2)];
+        if (median >= 300) return { cadence: 'annually', divisor: 12 };
+        if (median >= 150) return { cadence: 'bi-annually', divisor: 6 };
+        if (median >= 70) return { cadence: 'quarterly', divisor: 3 };
+        return { cadence: 'monthly', divisor: 1 };
+      };
+
+      const dominantCurrency = (txs) => {
+        const counts = Object.create(null);
+        let best = defaultCurr;
+        let bestCnt = 0;
+        for (const t of txs) {
+          const c = String(t.currency || defaultCurr).trim().toUpperCase();
+          counts[c] = (counts[c] || 0) + 1;
+          if (counts[c] > bestCnt) {
+            bestCnt = counts[c];
+            best = c;
+          }
+        }
+        return best;
+      };
+
+      const isManualItem = (r) => r && (!r.aiCsvDerived || r.isEdited === true);
+      const manualItems = state.recurring.filter(isManualItem);
+
+      const isCoveredByManual = (group, displayName, monthlyCzk, roleTokens = []) => {
+        const cName = stripAccents(displayName);
+        for (const m of manualItems) {
+          if (m.group !== group) continue;
+          const mName = stripAccents(m.name);
+          if (mName && cName && (mName.includes(cName) || cName.includes(mName))) return true;
+          if (roleTokens.length > 0 && roleTokens.some(tok => mName.includes(tok))) return true;
+          if (monthlyCzk > 0) {
+            const mCzk = toCzk(Math.abs(Number(m.amount) || 0), m.currency || 'CZK');
+            if (mCzk > 0 && Math.abs(mCzk - monthlyCzk) / Math.max(mCzk, monthlyCzk) <= 0.05) {
+              return true;
+            }
+          }
+        }
+        return false;
+      };
+
+      const allMonths = new Set();
+      for (const t of activeOutflows) {
+        if (typeof t.date === 'string' && t.date.length >= 7) allMonths.add(t.date.slice(0, 7));
+      }
+      const totalMonths = Math.max(1, allMonths.size || 1);
+      const refDate = getDynamicReferenceDate(state.transactions);
+      const refMs = new Date(`${refDate}T12:00:00Z`).getTime();
+
+      const desiredItems = [];
+      const absorbedFixedTxIds = new Set();
+
+      // -----------------------------------------------------------------------
+      // 1. FIXED EXPENSES (Rent/Mortgage, Utilities/Telecom, Insurance, Standing Orders)
+      // -----------------------------------------------------------------------
+      const fixedGroups = new Map();
+      const nonFixedCategories = new Set(['investments', 'groceries', 'dining & cafes', 'food delivery', 'shopping', 'subscriptions', 'transfers', 'deposit', 'other']);
+
+      for (const tx of activeOutflows) {
+        const cat = stripAccents(tx.category);
+        const text = stripAccents(`${tx.merchant || ''} ${tx.description || ''} ${tx.notes || ''} ${tx.rawTxType || ''}`);
+        const isHousingOrUtil = cat === 'housing' || cat === 'utilities';
+        const isInsurance = cat === 'taxes & bank fees' && /(pojist|insurance|allianz|kooperativa|generali|uniqa|axa|pillow)/.test(text);
+        const isStandingOrder = tx.accountType !== 'credit' && !nonFixedCategories.has(cat) &&
+          /(trvaly prikaz|inkaso|sipo|standing order|direct debit)/.test(text);
+
+        if (!isHousingOrUtil && !isInsurance && !isStandingOrder) continue;
+
+        const cpAcc = stripAccents(tx.counterpartyAccount);
+        const stem = normalizeStem(tx.merchant || tx.counterpartyName || tx.description);
+        const key = cpAcc || stem || slugify(tx.description || tx.merchant || 'fixed');
+        if (!key) continue;
+
+        if (!fixedGroups.has(key)) fixedGroups.set(key, []);
+        fixedGroups.get(key).push(tx);
+      }
+
+      for (const [key, groupTxs] of fixedGroups.entries()) {
+        const months = new Set(groupTxs.map(t => (typeof t.date === 'string' && t.date.length >= 7 ? t.date.slice(0, 7) : '')).filter(Boolean));
+        const combinedText = stripAccents(groupTxs.map(t => `${t.merchant || ''} ${t.description || ''} ${t.notes || ''}`).join(' '));
+        const isRentOrMortgage = /(^|[^a-z0-9])(rent|najem|najemne|pronajem|mortgage|hypotek|svj|fond oprav)($|[^a-z0-9])/.test(combinedText);
+        const isSingleMonthDataset = totalMonths <= 1;
+
+        if (!(isRentOrMortgage || months.size >= 2 || isSingleMonthDataset)) continue;
+
+        const { cadence, divisor } = inferCadence(groupTxs.map(t => t.date));
+        const curr = dominantCurrency(groupTxs);
+        const totalCzk = groupTxs.reduce((s, t) => s + toCzk(Math.abs(Number(t.amount) || 0), t.currency || 'CZK'), 0);
+        const perChargeCzk = totalCzk / Math.max(1, groupTxs.length);
+        const monthlyCzk = divisor > 1 ? (perChargeCzk / divisor) : (totalCzk / Math.max(1, months.size || 1));
+        const monthlyAmt = Math.round(fromCzk(monthlyCzk, curr) * 100) / 100;
+        if (!(monthlyAmt > 0)) continue;
+
+        const label = cleanMerchantLabel(groupTxs[0]);
+        const id = `auto_fixed_${slugify(label || key) || slugify(key)}`;
+        if (dismissedAuto.has(id)) continue;
+
+        const roleTokens = isRentOrMortgage ? ['rent', 'najem', 'housing', 'mortgage', 'hypotek'] : [];
+        if (isCoveredByManual('fixed', label, monthlyCzk, roleTokens)) {
+          groupTxs.forEach(t => { if (t.id) absorbedFixedTxIds.add(t.id); });
+          continue;
+        }
+
+        groupTxs.forEach(t => { if (t.id) absorbedFixedTxIds.add(t.id); });
+        desiredItems.push({
+          id,
+          name: label,
+          group: 'fixed',
+          amount: monthlyAmt,
+          currency: curr,
+          paidFrom: groupTxs[0].accountType === 'credit' ? 'credit' : 'main',
+          cadence,
+          active: true,
+          aiCsvDerived: true,
+          aiCsvAction: 'added',
+          aiCsvExplanation: `Auto-detected fixed expense from ${groupTxs.length} CSV transaction(s) across ${Math.max(1, months.size)} month(s).`,
+          notes: 'Auto-detected from CSV'
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // 2. VARIABLE EXPENSES (Groceries, Transport & Mobility, Non-fixed Housing)
+      // -----------------------------------------------------------------------
+      const varBuckets = {
+        var_groceries: { name: 'Groceries', txs: [], roleTokens: ['grocer', 'potravin', 'supermarket'] },
+        var_transportation: { name: 'Transport & Mobility', txs: [], roleTokens: ['transport', 'transit', 'doprav'] },
+        var_housing: { name: 'Housing & Utilities (Variable)', txs: [], roleTokens: ['housing', 'utilities', 'bydlen'] }
+      };
+
+      for (const tx of activeOutflows) {
+        const cat = stripAccents(tx.category);
+        if (cat === 'groceries') {
+          varBuckets.var_groceries.txs.push(tx);
+        } else if (cat === 'transport & mobility' || cat === 'transportation') {
+          varBuckets.var_transportation.txs.push(tx);
+        } else if ((cat === 'housing' || cat === 'utilities') && !absorbedFixedTxIds.has(tx.id)) {
+          const text = stripAccents(`${tx.description || ''} ${tx.merchant || ''} ${tx.notes || ''}`);
+          if (!/(^|[^a-z0-9])(rent|najem|najemne|mortgage|hypotek)($|[^a-z0-9])/.test(text)) {
+            varBuckets.var_housing.txs.push(tx);
+          }
+        }
+      }
+
+      for (const [varId, bucket] of Object.entries(varBuckets)) {
+        if (bucket.txs.length === 0 || dismissedAuto.has(varId)) continue;
+        const months = new Set(bucket.txs.map(t => (typeof t.date === 'string' && t.date.length >= 7 ? t.date.slice(0, 7) : '')).filter(Boolean));
+        const curr = dominantCurrency(bucket.txs);
+        const sumCzk = bucket.txs.reduce((s, t) => s + toCzk(Math.abs(Number(t.amount) || 0), t.currency || 'CZK'), 0);
+        const avgCzk = sumCzk / Math.max(1, months.size || 1);
+        const avgAmt = Math.round(fromCzk(avgCzk, curr) * 100) / 100;
+        if (!(avgAmt > 0)) continue;
+        if (isCoveredByManual('variable', bucket.name, avgCzk, bucket.roleTokens)) continue;
+
+        desiredItems.push({
+          id: varId,
+          name: bucket.name,
+          group: 'variable',
+          amount: avgAmt,
+          currency: curr,
+          paidFrom: bucket.txs[0].accountType === 'credit' ? 'credit' : 'main',
+          cadence: 'monthly',
+          active: true,
+          aiCsvDerived: true,
+          aiCsvAction: 'added',
+          aiCsvExplanation: `Average monthly ${bucket.name} spend across ${Math.max(1, months.size)} active month(s) (${bucket.txs.length} CSV debit(s)).`,
+          notes: 'Auto-calculated from CSV'
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // 3. MONTHLY INVESTMENTS (Brokerages, ETFs, Pension Transfers)
+      // -----------------------------------------------------------------------
+      const invGroups = new Map();
+      for (const tx of activeOutflows) {
+        const isInv = stripAccents(tx.category) === 'investments' || tx.isInvestmentTransfer === true;
+        if (!isInv) continue;
+        const cpAcc = stripAccents(tx.counterpartyAccount);
+        const stem = normalizeStem(tx.merchant || tx.counterpartyName || tx.description);
+        const key = cpAcc || stem || 'investments';
+        if (!invGroups.has(key)) invGroups.set(key, []);
+        invGroups.get(key).push(tx);
+      }
+
+      for (const [key, groupTxs] of invGroups.entries()) {
+        const months = new Set(groupTxs.map(t => (typeof t.date === 'string' && t.date.length >= 7 ? t.date.slice(0, 7) : '')).filter(Boolean));
+        const curr = dominantCurrency(groupTxs);
+        const sumCzk = groupTxs.reduce((s, t) => s + toCzk(Math.abs(Number(t.amount) || 0), t.currency || 'CZK'), 0);
+        const denom = (months.size >= 2 || totalMonths <= 2) ? Math.max(1, months.size || 1) : totalMonths;
+        const avgCzk = sumCzk / denom;
+        const avgAmt = Math.round(fromCzk(avgCzk, curr) * 100) / 100;
+        if (!(avgAmt > 0)) continue;
+
+        const label = cleanMerchantLabel(groupTxs[0]);
+        const id = `auto_inv_${slugify(label || key) || slugify(key)}`;
+        if (dismissedAuto.has(id)) continue;
+        if (isCoveredByManual('investment', label, avgCzk, ['monthly investing'])) continue;
+
+        desiredItems.push({
+          id,
+          name: label,
+          group: 'investment',
+          amount: avgAmt,
+          currency: curr,
+          paidFrom: groupTxs[0].accountType === 'credit' ? 'credit' : 'main',
+          cadence: 'monthly',
+          active: true,
+          aiCsvDerived: true,
+          aiCsvAction: 'added',
+          aiCsvExplanation: `Average monthly investment transfer from ${groupTxs.length} CSV transaction(s) across ${Math.max(1, months.size)} month(s).`,
+          notes: 'Auto-detected from CSV'
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // 4. ACTIVE SUBSCRIPTIONS (Categorized as 'Subscriptions')
+      // -----------------------------------------------------------------------
+      const subGroups = new Map();
+      for (const tx of activeOutflows) {
+        if (stripAccents(tx.category) !== 'subscriptions') continue;
+        const stem = normalizeStem(tx.merchant || tx.counterpartyName || tx.description);
+        const key = stem || slugify(tx.merchant || tx.description || 'subscription');
+        if (!key) continue;
+        if (!subGroups.has(key)) subGroups.set(key, []);
+        subGroups.get(key).push(tx);
+      }
+
+      for (const [key, groupTxs] of subGroups.entries()) {
+        const sortedDesc = groupTxs.slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        const latest = sortedDesc[0];
+        const { cadence, divisor } = inferCadence(groupTxs.map(t => t.date));
+        const curr = String(latest.currency || dominantCurrency(groupTxs)).trim().toUpperCase();
+        const latestAmt = Math.abs(Number(latest.amount) || 0);
+        const monthlyAmt = Math.round((latestAmt / divisor) * 100) / 100;
+        if (!(monthlyAmt > 0)) continue;
+
+        const monthlyCzk = toCzk(monthlyAmt, curr);
+        const label = cleanMerchantLabel(latest);
+        const id = `auto_sub_${slugify(label || key) || slugify(key)}`;
+        if (dismissedAuto.has(id)) continue;
+        if (isCoveredByManual('subscription', label, monthlyCzk)) continue;
+
+        // Mark active if billed within 1.5x cadence lookback window (or if single-month import)
+        let isActive = true;
+        if (latest.date && /^\d{4}-\d{2}-\d{2}$/.test(latest.date) && !isNaN(refMs)) {
+          const txMs = new Date(`${latest.date}T12:00:00Z`).getTime();
+          const daysElapsed = Math.round((refMs - txMs) / (1000 * 60 * 60 * 24));
+          const windowDays = Math.round((CADENCE_LOOKBACK_DAYS[cadence] || 35) * 1.5);
+          if (daysElapsed > windowDays) isActive = false;
+        }
+
+        desiredItems.push({
+          id,
+          name: label,
+          group: 'subscription',
+          amount: monthlyAmt,
+          currency: curr,
+          paidFrom: latest.accountType === 'credit' ? 'credit' : 'main',
+          cadence,
+          active: isActive,
+          aiCsvDerived: true,
+          aiCsvAction: 'added',
+          aiCsvExplanation: `Auto-detected ${cadence} subscription from ${groupTxs.length} CSV charge(s) (latest: ${latest.date || 'n/a'}).`,
+          notes: 'Auto-detected from CSV'
+        });
+      }
+
+      // -----------------------------------------------------------------------
+      // 5. MERGE desired auto items into state.recurring without touching manual/edited items
+      // -----------------------------------------------------------------------
+      const desiredById = new Map(desiredItems.map(item => [item.id, item]));
+      const existingById = new Map(state.recurring.filter(r => r && r.id).map(r => [r.id, r]));
+      let mutated = false;
+
+      // Remove stale unedited auto-items that no longer exist in current transactions
+      const nextRecurring = [];
+      for (const item of state.recurring) {
+        if (!item) continue;
+        const isManagedAuto = item.aiCsvDerived === true && !item.isEdited &&
+          typeof item.id === 'string' && (item.id.startsWith('auto_') || item.id.startsWith('var_'));
+        if (isManagedAuto) {
+          const updated = desiredById.get(item.id);
+          if (!updated) {
+            mutated = true;
+            continue;
+          }
+          if (
+            item.amount !== updated.amount ||
+            item.currency !== updated.currency ||
+            item.active !== updated.active ||
+            item.cadence !== updated.cadence ||
+            item.aiCsvExplanation !== updated.aiCsvExplanation
+          ) {
+            Object.assign(item, updated);
+            mutated = true;
+          }
+          nextRecurring.push(item);
+        } else {
+          nextRecurring.push(item);
+        }
+      }
+
+      // Append newly detected auto items
+      for (const item of desiredItems) {
+        if (!existingById.has(item.id)) {
+          nextRecurring.push(item);
+          mutated = true;
+        }
+      }
+
+      if (mutated) {
+        state.recurring = nextRecurring;
+      }
+      return mutated;
+    },
+
+    /**
      * Delete a recurring item
      * @param {string} itemId
      * @param {Object} state
@@ -886,10 +1273,20 @@
     deleteRecurringItem(itemId, state) {
       if (!state || !Array.isArray(state.recurring)) return false;
 
+      const target = state.recurring.find(r => r && r.id === itemId);
       const initialLen = state.recurring.length;
       state.recurring = state.recurring.filter(r => r.id !== itemId);
 
       if (state.recurring.length !== initialLen) {
+        if (target && (target.aiCsvDerived || (typeof itemId === 'string' && (itemId.startsWith('auto_') || itemId.startsWith('var_'))))) {
+          state.settings = state.settings || {};
+          state.settings.dismissedAutoRecurringIds = Array.isArray(state.settings.dismissedAutoRecurringIds)
+            ? state.settings.dismissedAutoRecurringIds
+            : [];
+          if (!state.settings.dismissedAutoRecurringIds.includes(itemId)) {
+            state.settings.dismissedAutoRecurringIds.push(itemId);
+          }
+        }
         if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
           global.PFD.Storage.saveState(state);
         }
@@ -1088,6 +1485,7 @@
       if (!item) return null;
 
       item.active = !item.active;
+      item.isEdited = true;
 
       if (global.PFD && global.PFD.Storage && typeof global.PFD.Storage.saveState === 'function') {
         global.PFD.Storage.saveState(state);

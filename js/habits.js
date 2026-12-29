@@ -35,7 +35,7 @@
     const months = new Set();
     if (Array.isArray(transactions)) {
       for (const tx of transactions) {
-        if (!tx || tx.isInternal) continue;
+        if (!tx || tx.isInternal || tx.isDeleted) continue;
         if (typeof tx.date === 'string' && tx.date.length >= 7) {
           months.add(tx.date.slice(0, 7));
         }
@@ -43,6 +43,15 @@
     }
     return Math.max(1, months.size || 1);
   }
+
+  const NON_SPENDING_CATEGORIES = new Set([
+    'internal transfer',
+    'investments',
+    'deposit',
+    'salary',
+    'interest',
+    'transfers'
+  ]);
 
   /**
    * Analyzes credit card and checking external spending by category & merchant.
@@ -67,8 +76,12 @@
     let shoppingTotalCZK = 0;
     let subscriptionsTxTotalCZK = 0;
 
+    const categoryTotalsCZK = Object.create(null);
+    const categoryCounts = Object.create(null);
+    const categoryDisplayNames = Object.create(null);
+
     for (const tx of txList) {
-      if (!tx || tx.isInternal) continue;
+      if (!tx || tx.isInternal || tx.isDeleted) continue;
       const amt = Number(tx.amount) || 0;
       if (amt >= 0) continue; // Only analyze outflows/expenses
 
@@ -88,18 +101,31 @@
       }
 
       const hay = `${tx.merchant || ''} ${tx.description || ''} ${tx.notes || ''}`.toLowerCase();
-      const cat = (tx.category || '').toLowerCase();
+      const rawCat = String(tx.category || '').trim();
+      const cat = rawCat.toLowerCase();
+      const isUncategorized = !cat || cat === 'other';
 
-      // Food Delivery (generic category & global platforms)
+      let effectiveKey = cat || 'other';
+      let effectiveDisplay = rawCat || 'Other';
+
+      // Respect explicit user/parser categories first; only use keyword fallbacks for uncategorized ('Other') rows
       if (
         cat === 'food delivery' ||
-        hay.includes('food delivery') ||
-        hay.includes('uber eats') ||
-        hay.includes('doordash') ||
-        hay.includes('deliveroo') ||
-        hay.includes('grubhub') ||
-        hay.includes('just eat')
+        (isUncategorized && (
+          hay.includes('food delivery') ||
+          hay.includes('uber eats') ||
+          hay.includes('ubereats') ||
+          hay.includes('wolt') ||
+          hay.includes('foodora') ||
+          hay.includes('bolt food') ||
+          hay.includes('doordash') ||
+          hay.includes('deliveroo') ||
+          hay.includes('grubhub') ||
+          hay.includes('just eat')
+        ))
       ) {
+        effectiveKey = 'food delivery';
+        effectiveDisplay = 'Food Delivery';
         deliveryTotalCZK += absCZK;
         deliveryCount += 1;
         if (ym !== 'unknown') {
@@ -110,20 +136,46 @@
         }
       } else if (
         cat === 'groceries' ||
-        hay.includes('supermarket') ||
-        hay.includes('grocery') ||
-        hay.includes('groceries')
+        (isUncategorized && (
+          hay.includes('supermarket') ||
+          hay.includes('grocery') ||
+          hay.includes('groceries')
+        ))
       ) {
+        effectiveKey = 'groceries';
+        effectiveDisplay = 'Groceries';
         groceriesTotalCZK += absCZK;
-        if (hay.includes('online grocery') || hay.includes('grocery delivery') || hay.includes('instacart')) {
+        if (
+          hay.includes('online grocery') ||
+          hay.includes('grocery delivery') ||
+          hay.includes('instacart') ||
+          hay.includes('rohlik') ||
+          hay.includes('rohlík') ||
+          hay.includes('kosik') ||
+          hay.includes('košík')
+        ) {
           onlineGroceriesTotalCZK += absCZK;
         }
       } else if (cat === 'dining & cafes' || cat.includes('dining')) {
+        effectiveKey = 'dining & cafes';
+        effectiveDisplay = 'Dining & Cafes';
         diningTotalCZK += absCZK;
       } else if (cat === 'shopping') {
+        effectiveKey = 'shopping';
+        effectiveDisplay = 'Shopping';
         shoppingTotalCZK += absCZK;
       } else if (cat === 'subscriptions') {
+        effectiveKey = 'subscriptions';
+        effectiveDisplay = 'Subscriptions';
         subscriptionsTxTotalCZK += absCZK;
+      }
+
+      if (!NON_SPENDING_CATEGORIES.has(effectiveKey)) {
+        categoryTotalsCZK[effectiveKey] = (categoryTotalsCZK[effectiveKey] || 0) + absCZK;
+        categoryCounts[effectiveKey] = (categoryCounts[effectiveKey] || 0) + 1;
+        if (!categoryDisplayNames[effectiveKey]) {
+          categoryDisplayNames[effectiveKey] = effectiveDisplay;
+        }
       }
     }
 
@@ -154,7 +206,10 @@
       avgMonthlyDiningCZK: round2(avgMonthlyDiningCZK),
       shoppingTotalCZK: round2(shoppingTotalCZK),
       avgMonthlyShoppingCZK: round2(avgMonthlyShoppingCZK),
-      subscriptionsTxTotalCZK: round2(subscriptionsTxTotalCZK)
+      subscriptionsTxTotalCZK: round2(subscriptionsTxTotalCZK),
+      categoryTotalsCZK,
+      categoryCounts,
+      categoryDisplayNames
     };
   }
 
@@ -488,6 +543,118 @@
       });
     }
 
+    // Build dynamic spending category breakdown covering all active external expense categories
+    const knownMeta = {
+      'groceries': {
+        id: 'cat_groceries',
+        name: 'Groceries & Supermarkets',
+        note: () => breakdown.avgMonthlyOnlineGroceriesCZK > 0
+          ? `Online grocery delivery: ${fmt(breakdown.avgMonthlyOnlineGroceriesCZK)}/mo`
+          : 'Supermarkets & household staples'
+      },
+      'dining & cafes': {
+        id: 'cat_dining',
+        name: 'Dining, Cafes & Bars',
+        note: () => 'Restaurants, bakeries & specialty coffee'
+      },
+      'food delivery': {
+        id: 'cat_delivery',
+        name: `Food Delivery (${breakdown.deliveryCount} orders)`,
+        note: () => `Peak month: ${fmt(breakdown.deliveryPeakMonthCZK)}`
+      },
+      'shopping': {
+        id: 'cat_shopping',
+        name: 'Discretionary Shopping & Electronics',
+        note: () => 'Electronics, apparel & retail'
+      },
+      'transport & mobility': {
+        id: 'cat_transport',
+        name: 'Transport & Mobility',
+        note: () => 'Transit, ride-hailing, fuel & travel'
+      },
+      'health & wellness': {
+        id: 'cat_health',
+        name: 'Health & Wellness',
+        note: () => 'Pharmacies, clinics, fitness & care'
+      },
+      'subscriptions': {
+        id: 'cat_subscriptions',
+        name: 'Subscriptions & Recurring Services',
+        note: () => 'Streaming, software & memberships'
+      },
+      'housing': {
+        id: 'cat_housing',
+        name: 'Housing & Utilities',
+        note: () => 'Rent, mortgage, energy & telecom'
+      },
+      'taxes & bank fees': {
+        id: 'cat_taxes_fees',
+        name: 'Taxes, Insurance & Bank Fees',
+        note: () => 'Taxes, fees & insurance policies'
+      },
+      'other': {
+        id: 'cat_other',
+        name: 'Other Spending',
+        note: (count) => `${count} transaction${count === 1 ? '' : 's'} — edit to categorize`
+      }
+    };
+
+    const dynamicBreakdown = Object.keys(breakdown.categoryTotalsCZK || {})
+      .filter(k => (breakdown.categoryTotalsCZK[k] || 0) > 0)
+      .map(k => {
+        const totalCZK = breakdown.categoryTotalsCZK[k] || 0;
+        const avgCZK = totalCZK / Math.max(1, breakdown.overallMonthCount || 1);
+        const count = (breakdown.categoryCounts && breakdown.categoryCounts[k]) || 0;
+        const meta = knownMeta[k];
+        const safeSlug = k.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'custom';
+        return {
+          id: meta ? meta.id : `cat_${safeSlug}`,
+          name: meta ? meta.name : ((breakdown.categoryDisplayNames && breakdown.categoryDisplayNames[k]) || k),
+          monthlyAvg: toActive(avgCZK),
+          total: toActive(totalCZK),
+          formattedMonthly: fmt(avgCZK),
+          note: meta ? meta.note(count) : `${count} transaction${count === 1 ? '' : 's'}`,
+          _sortCZK: avgCZK
+        };
+      })
+      .sort((a, b) => b._sortCZK - a._sortCZK)
+      .map(({ _sortCZK, ...item }) => item);
+
+    const categoryBreakdown = dynamicBreakdown.length > 0 ? dynamicBreakdown : [
+      {
+        id: 'cat_groceries',
+        name: 'Groceries & Supermarkets',
+        monthlyAvg: toActive(breakdown.avgMonthlyGroceriesCZK),
+        total: toActive(breakdown.groceriesTotalCZK),
+        formattedMonthly: fmt(breakdown.avgMonthlyGroceriesCZK),
+        note: 'Supermarkets & household staples'
+      },
+      {
+        id: 'cat_dining',
+        name: 'Dining, Cafes & Bars',
+        monthlyAvg: toActive(breakdown.avgMonthlyDiningCZK),
+        total: toActive(breakdown.diningTotalCZK),
+        formattedMonthly: fmt(breakdown.avgMonthlyDiningCZK),
+        note: 'Restaurants, bakeries & specialty coffee'
+      },
+      {
+        id: 'cat_delivery',
+        name: `Food Delivery (${breakdown.deliveryCount} orders)`,
+        monthlyAvg: toActive(breakdown.avgMonthlyDeliveryCZK),
+        total: toActive(breakdown.deliveryTotalCZK),
+        formattedMonthly: fmt(breakdown.avgMonthlyDeliveryCZK),
+        note: `Peak month: ${fmt(breakdown.deliveryPeakMonthCZK)}`
+      },
+      {
+        id: 'cat_shopping',
+        name: 'Discretionary Shopping & Electronics',
+        monthlyAvg: toActive(breakdown.avgMonthlyShoppingCZK),
+        total: toActive(breakdown.shoppingTotalCZK),
+        formattedMonthly: fmt(breakdown.avgMonthlyShoppingCZK),
+        note: 'Electronics, apparel & retail'
+      }
+    ];
+
     return {
       overallScore,
       letterGrade,
@@ -536,40 +703,7 @@
           detail: `${pausedLeaks.length} paused-but-billed subs, ${discrepancies.length} price changes, food delivery avg ${fmt(breakdown.avgMonthlyDeliveryCZK)}/mo`
         }
       },
-      categoryBreakdown: [
-        {
-          id: 'cat_groceries',
-          name: 'Groceries & Supermarkets',
-          monthlyAvg: toActive(breakdown.avgMonthlyGroceriesCZK),
-          total: toActive(breakdown.groceriesTotalCZK),
-          formattedMonthly: fmt(breakdown.avgMonthlyGroceriesCZK),
-          note: breakdown.avgMonthlyOnlineGroceriesCZK > 0 ? `Online grocery delivery: ${fmt(breakdown.avgMonthlyOnlineGroceriesCZK)}/mo` : 'Supermarkets & household staples'
-        },
-        {
-          id: 'cat_dining',
-          name: 'Dining, Cafes & Bars',
-          monthlyAvg: toActive(breakdown.avgMonthlyDiningCZK),
-          total: toActive(breakdown.diningTotalCZK),
-          formattedMonthly: fmt(breakdown.avgMonthlyDiningCZK),
-          note: 'Restaurants, bakeries & specialty coffee'
-        },
-        {
-          id: 'cat_delivery',
-          name: `Food Delivery (${breakdown.deliveryCount} orders)`,
-          monthlyAvg: toActive(breakdown.avgMonthlyDeliveryCZK),
-          total: toActive(breakdown.deliveryTotalCZK),
-          formattedMonthly: fmt(breakdown.avgMonthlyDeliveryCZK),
-          note: `Peak month: ${fmt(breakdown.deliveryPeakMonthCZK)}`
-        },
-        {
-          id: 'cat_shopping',
-          name: 'Discretionary Shopping & Electronics',
-          monthlyAvg: toActive(breakdown.avgMonthlyShoppingCZK),
-          total: toActive(breakdown.shoppingTotalCZK),
-          formattedMonthly: fmt(breakdown.avgMonthlyShoppingCZK),
-          note: 'Electronics, apparel & retail'
-        }
-      ],
+      categoryBreakdown,
       recommendations
     };
   }

@@ -474,24 +474,46 @@
         mutated = true;
       }
 
+      if (!state.accountLabels || typeof state.accountLabels !== 'object' || Array.isArray(state.accountLabels)) {
+        state.accountLabels = {};
+        mutated = true;
+      }
+
       const parser = (global.PFD && global.PFD.Parser) || null;
       if (parser && parser.learnedRules) {
         safeAssignOwn(parser.learnedRules, state.categoryRules);
       }
 
-      // Migrate legacy 'Income' category to Salary, Transfers, Interest, Other
+      // Learn from previously edited transactions first, then upgrade unedited legacy/Other/false-positive Salary categories
       if (Array.isArray(state.transactions) && parser && typeof parser.categorizeTransaction === 'function') {
         for (const t of state.transactions) {
-          if (!t || t.isInternal) continue;
-          if (t.category === 'Income' || !t.category) {
+          if (!t || t.isDeleted) continue;
+          if (t.isEdited && t.category) {
+            parser.learnCategory(t, t.category, state.categoryRules);
+          }
+        }
+        for (const t of state.transactions) {
+          if (!t || t.isDeleted || t.isInternal) continue;
+          if (!t.isEdited && (t.category === 'Income' || !t.category || t.category === 'Other' || t.category === 'Salary')) {
             const newCat = parser.categorizeTransaction(t, state.categoryRules);
             if (newCat && newCat !== t.category) {
               t.category = newCat;
+              if (newCat === 'Internal Transfer') {
+                t.isInternal = true;
+              }
+              if (newCat === 'Investments' && !t.isInternal) {
+                t.isInvestmentTransfer = true;
+              }
               mutated = true;
             }
-          } else if (t.isEdited && t.category && t.category !== 'Internal Transfer') {
-            parser.learnCategory(t, t.category, state.categoryRules);
           }
+        }
+      }
+
+      // Auto-sync CSV-derived recurring items (Fixed, Variable, Investments, Subscriptions)
+      if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+        if (global.PFD.Recurring.syncFromTransactions(state)) {
+          mutated = true;
         }
       }
 
@@ -808,6 +830,9 @@
 
       const state = this.loadState();
       state.categoryRules = state.categoryRules || {};
+      state.accountLabels = (state.accountLabels && typeof state.accountLabels === 'object' && !Array.isArray(state.accountLabels))
+        ? state.accountLabels
+        : {};
       const parser = (global.PFD && global.PFD.Parser) || null;
       const existingIds = new Set(state.transactions.filter(t => t && t.id).map(t => t.id));
       let addedCount = 0;
@@ -815,12 +840,24 @@
       for (const tx of newTxs) {
         if (!tx || !tx.id) continue;
         if (!existingIds.has(tx.id)) {
+          const accKey = String(tx.account || '').trim();
+          const savedAcc = accKey && state.accountLabels[accKey];
+          if (savedAcc && typeof savedAcc === 'object' && savedAcc.label && (!tx.accountName || tx.accountName === 'Main Checking' || tx.accountName === 'Savings' || tx.accountName === 'Credit Card')) {
+            tx.accountName = savedAcc.label;
+            if (savedAcc.accountType) tx.accountType = savedAcc.accountType;
+          }
           if (parser && !tx.isInternal && !tx.isEdited) {
             const learned = parser.getLearnedCategory(tx, state.categoryRules);
             if (learned) {
               tx.category = learned;
-            } else if (!tx.category || tx.category === 'Income') {
+            } else if (!tx.category || tx.category === 'Income' || tx.category === 'Other') {
               tx.category = parser.categorizeTransaction(tx, state.categoryRules);
+            }
+            if (tx.category === 'Internal Transfer') {
+              tx.isInternal = true;
+            }
+            if (tx.category === 'Investments' && !tx.isInternal) {
+              tx.isInvestmentTransfer = true;
             }
           }
           state.transactions.push(tx);
@@ -833,6 +870,9 @@
       }
 
       if (addedCount > 0) {
+        if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+          global.PFD.Recurring.syncFromTransactions(state);
+        }
         this.saveState(state);
       }
 
@@ -927,6 +967,9 @@
       const tx = state.transactions.find(t => t && t.id === id);
       if (!tx) return null;
 
+      const prevCategory = tx.category;
+      this.lastPropagatedCount = 0;
+
       // Apply updates without allowing tx.id or prototype keys to be overwritten
       const origId = tx.id;
       for (const k of Object.keys(updates)) {
@@ -966,26 +1009,193 @@
         tx.stockPrice = p;
       }
 
-      // Handle category changes, internal transfer flag, and category learning
-      if (updates.category) {
-        if (updates.category === 'Internal Transfer') {
+      // Handle category changes, internal transfer flag, and rule learning for future imports
+      // (Sibling recategorization is confirmed interactively by the user via bulkApplyCategoryToTransactions)
+      if (updates.category !== undefined || updates.isInternal !== undefined) {
+        if (updates.category === 'Internal Transfer' || updates.isInternal === true) {
           tx.isInternal = true;
-        } else {
+          tx.category = 'Internal Transfer';
+        } else if (updates.category) {
           if (tx.isInternal) {
             tx.isInternal = false;
           }
+        }
+
+        const effectiveCategory = tx.isInternal ? 'Internal Transfer' : tx.category;
+        const parser = global.PFD && global.PFD.Parser;
+        if (effectiveCategory && parser && typeof parser.learnCategory === 'function') {
           state.categoryRules = state.categoryRules || {};
-          if (global.PFD && global.PFD.Parser && typeof global.PFD.Parser.learnCategory === 'function') {
-            global.PFD.Parser.learnCategory(tx, updates.category, state.categoryRules);
-          }
+          parser.learnCategory(tx, effectiveCategory, state.categoryRules);
         }
       }
 
       // Sync linked Deposit asset under state.assets.deposits
       this._syncDepositAssetForTransaction(state, tx, updates.depositAssetName);
 
+      // Re-sync auto-derived recurring budget items after categorization/amount edits
+      if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+        global.PFD.Recurring.syncFromTransactions(state);
+      }
+
       this.saveState(state);
       return tx;
+    },
+
+    /**
+     * Apply a chosen category to an explicit list of user-selected transaction IDs.
+     * Used after the user confirms similar transactions in the checkbox dialog.
+     * @param {Array<string>} ids
+     * @param {string} category
+     * @returns {number} Number of transactions updated
+     */
+    bulkApplyCategoryToTransactions(ids, category) {
+      if (!Array.isArray(ids) || ids.length === 0 || !category || typeof category !== 'string') {
+        return 0;
+      }
+      const cleanCat = category.trim();
+      if (!cleanCat) return 0;
+
+      const state = this.loadState();
+      const idSet = new Set(ids.map(String));
+      const targetInternal = cleanCat === 'Internal Transfer';
+      const parser = global.PFD && global.PFD.Parser;
+      state.categoryRules = state.categoryRules || {};
+      let updatedCount = 0;
+
+      for (const t of state.transactions) {
+        if (!t || t.isDeleted || !idSet.has(String(t.id))) continue;
+        const prevCat = t.category;
+        t.category = cleanCat;
+        t.isInternal = targetInternal;
+        t.isInvestmentTransfer = cleanCat === 'Investments'
+          ? true
+          : (!targetInternal && parser && typeof parser.isInvestmentTransfer === 'function'
+              ? parser.isInvestmentTransfer(t)
+              : false);
+        t.isEdited = true;
+        if (parser && typeof parser.learnCategory === 'function') {
+          parser.learnCategory(t, cleanCat, state.categoryRules);
+        }
+        if (cleanCat === 'Deposit' || prevCat === 'Deposit') {
+          this._syncDepositAssetForTransaction(state, t);
+        }
+        updatedCount++;
+      }
+
+      if (updatedCount > 0) {
+        if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+          global.PFD.Recurring.syncFromTransactions(state);
+        }
+        this.saveState(state);
+      }
+
+      return updatedCount;
+    },
+
+    /**
+     * Bulk update multiple transactions in a single atomic save.
+     * Supports partial updates (only fields present in `updates` are modified).
+     * @param {Array<string>} ids
+     * @param {Object} updates - Optional subset of { category, isInternal, merchant, notes }
+     * @param {{ propagateSimilar?: boolean }} [options]
+     * @returns {{ updatedCount: number, propagatedCount: number }}
+     */
+    bulkUpdateTransactions(ids, updates, options = {}) {
+      this.lastPropagatedCount = 0;
+      if (!Array.isArray(ids) || ids.length === 0 || !updates || typeof updates !== 'object') {
+        return { updatedCount: 0, propagatedCount: 0 };
+      }
+
+      const state = this.loadState();
+      const idSet = new Set(ids.map(id => String(id)));
+      const parser = (global.PFD && global.PFD.Parser) || null;
+      const shouldPropagate = options.propagateSimilar !== false;
+      const allowedFields = ['merchant', 'notes', 'category', 'isInternal'];
+      const hasCategoryChange = updates.category !== undefined || updates.isInternal !== undefined;
+
+      const touchedSources = [];
+      let updatedCount = 0;
+
+      for (const tx of state.transactions) {
+        if (!tx || !idSet.has(String(tx.id))) continue;
+        const prevCategory = tx.category;
+
+        for (const k of allowedFields) {
+          if (updates[k] !== undefined && !DANGEROUS_KEYS.has(k)) {
+            tx[k] = updates[k];
+          }
+        }
+        tx.isEdited = true;
+
+        if (hasCategoryChange) {
+          if (updates.category === 'Internal Transfer' || updates.isInternal === true) {
+            tx.isInternal = true;
+            tx.category = 'Internal Transfer';
+          } else if (updates.isInternal === false) {
+            tx.isInternal = false;
+            if (updates.category) {
+              tx.category = updates.category;
+            } else if (tx.category === 'Internal Transfer') {
+              tx.category = (parser && typeof parser.categorizeByDefaultRules === 'function')
+                ? parser.categorizeByDefaultRules(tx)
+                : 'Other';
+            }
+          } else if (updates.category) {
+            if (tx.isInternal) tx.isInternal = false;
+          }
+
+          if (parser) {
+            const effectiveCat = tx.isInternal ? 'Internal Transfer' : tx.category;
+            tx.isInvestmentTransfer = effectiveCat === 'Investments'
+              ? true
+              : (!tx.isInternal && typeof parser.isInvestmentTransfer === 'function' && parser.isInvestmentTransfer(tx));
+
+            if (effectiveCat) {
+              state.categoryRules = state.categoryRules || {};
+              if (typeof parser.learnCategory === 'function') {
+                parser.learnCategory(tx, effectiveCat, state.categoryRules);
+              }
+            }
+            touchedSources.push({ tx, prevCategory, effectiveCat });
+          }
+        }
+
+        if (tx.category === 'Deposit' || prevCategory === 'Deposit') {
+          this._syncDepositAssetForTransaction(state, tx);
+        }
+        updatedCount++;
+      }
+
+      const propagatedIds = new Set();
+      if (updatedCount > 0 && hasCategoryChange && shouldPropagate && parser && typeof parser.applyCategoryToSimilarTransactions === 'function') {
+        for (const { tx, prevCategory, effectiveCat } of touchedSources) {
+          if (!effectiveCat) continue;
+          const siblings = parser.applyCategoryToSimilarTransactions(tx, effectiveCat, state.transactions, prevCategory);
+          for (const other of siblings) {
+            if (other && other.id !== undefined && other.id !== null && !idSet.has(String(other.id))) {
+              propagatedIds.add(String(other.id));
+              if (effectiveCat === 'Deposit' || prevCategory === 'Deposit') {
+                this._syncDepositAssetForTransaction(state, other);
+              }
+            }
+          }
+        }
+      }
+
+      this.lastPropagatedCount = propagatedIds.size;
+
+      if (updatedCount > 0) {
+        if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+          try {
+            global.PFD.Recurring.syncFromTransactions(state);
+          } catch (recErr) {
+            console.warn('Recurring sync after bulk update skipped:', recErr);
+          }
+        }
+        this.saveState(state);
+      }
+
+      return { updatedCount, propagatedCount: propagatedIds.size };
     },
 
     /**
@@ -1097,6 +1307,9 @@
             a => !(a && (a.sourceTxId === id || a.id === linkedId))
           );
         }
+        if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+          global.PFD.Recurring.syncFromTransactions(state);
+        }
         this.saveState(state);
         return true;
       }
@@ -1122,6 +1335,9 @@
           state.assets.deposits = state.assets.deposits.filter(
             a => !(a && (idSet.has(a.sourceTxId) || (typeof a.id === 'string' && a.id.startsWith('asset_deposit_tx_') && idSet.has(a.id.slice('asset_deposit_tx_'.length)))))
           );
+        }
+        if (global.PFD && global.PFD.Recurring && typeof global.PFD.Recurring.syncFromTransactions === 'function') {
+          global.PFD.Recurring.syncFromTransactions(state);
         }
         this.saveState(state);
       }
