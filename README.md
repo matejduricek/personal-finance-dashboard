@@ -2,7 +2,7 @@
 
 A **100% client-side, offline-first, zero-dependency** personal finance, net worth, budgeting, and investment advisor dashboard built with vanilla HTML, CSS, and JavaScript.
 
-All financial data stays strictly in your browser's `localStorage` — no backend, no cloud sync, no third-party trackers, and no build step required.
+All financial data stays strictly in your browser's `localStorage` - no backend, no cloud sync, no third-party trackers, and no build step required.
 
 ---
 
