@@ -122,15 +122,23 @@
     });
   }
 
-  function txAmountInCzk(t) {
+  function txAmountInCzk(t, rates = null) {
     const amt = Number(t?.amount || 0);
-    const curr = t?.currency || 'CZK';
+    const curr = String(t?.currency || 'CZK').trim();
     const Models = (global.PFD && global.PFD.Models) || null;
     if (curr !== 'CZK' && Models && typeof Models.convertCurrency === 'function') {
-      const rates = (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
-      return Models.convertCurrency(amt, curr, 'CZK', rates);
+      const effectiveRates = rates || (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+      return Models.convertCurrency(amt, curr, 'CZK', effectiveRates);
     }
     return amt;
+  }
+
+  function getRatesSignature(rates = null) {
+    const Models = (global.PFD && global.PFD.Models) || null;
+    const raw = rates || (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
+    const eff = Models && typeof Models.getRates === 'function' ? Models.getRates(raw) : raw;
+    if (!eff || typeof eff !== 'object') return 'default';
+    return `${eff.EUR}|${eff.USD}|${eff.GBP}|${eff.GBp}|${eff.CHF}|${eff.PLN}|${eff.JPY}|${eff.CAD}|${eff.AUD}`;
   }
 
   const Assets = {
@@ -140,7 +148,7 @@
     PORTFOLIO_MATCHERS: {
       savings: {
         match: (t) => t && !t.isDeleted && (t.accountType === 'savings' || (t.accountName && t.accountName.toLowerCase().includes('savings'))),
-        impact: (t) => txAmountInCzk(t)
+        impact: (t, rates) => txAmountInCzk(t, rates)
       },
       pension: {
         match: (t) => {
@@ -149,7 +157,7 @@
           const text = [t.merchant, t.description, t.notes, t.note].filter(Boolean).join(' ').toLowerCase();
           return text.includes('penzijní') || text.includes('penzijni') || text.includes('pension');
         },
-        impact: (t) => -txAmountInCzk(t)
+        impact: (t, rates) => -txAmountInCzk(t, rates)
       },
       ibkr_secondary: {
         match: (t) => {
@@ -158,7 +166,7 @@
           const text = [t.merchant, t.description, t.notes, t.note].filter(Boolean).join(' ').toLowerCase();
           return text.includes('secondary portfolio') || (text.includes('ibkr') && text.includes('secondary'));
         },
-        impact: (t) => -txAmountInCzk(t)
+        impact: (t, rates) => -txAmountInCzk(t, rates)
       },
       ibkr_main: {
         match: (t) => {
@@ -168,7 +176,7 @@
           if (text.includes('secondary')) return false;
           return text.includes('ibkr') || text.includes('interactive brokers');
         },
-        impact: (t) => -txAmountInCzk(t)
+        impact: (t, rates) => -txAmountInCzk(t, rates)
       }
     },
 
@@ -287,7 +295,7 @@
       return 0;
     },
 
-    _getSeedPortfolioSums(seedTransactions = null) {
+    _getSeedPortfolioSums(seedTransactions = null, rates = null) {
       const seedList = Array.isArray(seedTransactions) ? seedTransactions :
         (global.PFD && global.PFD.SEED && Array.isArray(global.PFD.SEED.transactions) ? global.PFD.SEED.transactions :
           (global.PFD_SEED && Array.isArray(global.PFD_SEED.transactions) ? global.PFD_SEED.transactions : null));
@@ -296,8 +304,9 @@
         return FALLBACK_SEED_SUMS;
       }
 
+      const ratesSig = getRatesSignature(rates);
       const cached = _seedSumsCache.get(seedList);
-      if (cached && cached.length === seedList.length) {
+      if (cached && cached.length === seedList.length && cached.ratesSig === ratesSig) {
         return cached.sums;
       }
 
@@ -312,12 +321,12 @@
           const key = keys[k];
           const m = this.PORTFOLIO_MATCHERS[key];
           if (m.match(tx)) {
-            sums[key] += m.impact(tx);
+            sums[key] += m.impact(tx, rates);
           }
         }
       }
 
-      _seedSumsCache.set(seedList, { length: seedList.length, sums });
+      _seedSumsCache.set(seedList, { length: seedList.length, ratesSig, sums });
       return sums;
     },
 
@@ -325,9 +334,10 @@
      * Compute relative transaction deltas for all linked portfolios in a single pass.
      * @param {Array<Object>} currentTransactions
      * @param {Array<Object>} [seedTransactions]
+     * @param {Object} [rates]
      * @returns {Object} Map of portfolioKey -> signed balance delta in CZK
      */
-    computeAllPortfolioDeltas(currentTransactions, seedTransactions = null) {
+    computeAllPortfolioDeltas(currentTransactions, seedTransactions = null, rates = null) {
       const keys = Object.keys(this.PORTFOLIO_MATCHERS);
       const deltas = {};
       if (!Array.isArray(currentTransactions)) {
@@ -335,7 +345,7 @@
         return deltas;
       }
 
-      const seedSums = this._getSeedPortfolioSums(seedTransactions);
+      const seedSums = this._getSeedPortfolioSums(seedTransactions, rates);
       const currentSums = {};
       for (let i = 0; i < keys.length; i++) currentSums[keys[i]] = 0;
 
@@ -346,7 +356,7 @@
           const key = keys[k];
           const m = this.PORTFOLIO_MATCHERS[key];
           if (m.match(tx)) {
-            currentSums[key] += m.impact(tx);
+            currentSums[key] += m.impact(tx, rates);
           }
         }
       }
@@ -363,18 +373,19 @@
      * @param {string} portfolioKey - 'savings' | 'pension' | 'ibkr_main' | 'ibkr_secondary'
      * @param {Array<Object>} currentTransactions
      * @param {Array<Object>} [seedTransactions]
+     * @param {Object} [rates]
      * @returns {number} Signed balance delta in CZK
      */
-    computePortfolioDelta(portfolioKey, currentTransactions, seedTransactions = null) {
+    computePortfolioDelta(portfolioKey, currentTransactions, seedTransactions = null, rates = null) {
       const matcher = this.PORTFOLIO_MATCHERS[portfolioKey];
       if (!matcher || !Array.isArray(currentTransactions)) return 0;
 
-      const seedSums = this._getSeedPortfolioSums(seedTransactions);
+      const seedSums = this._getSeedPortfolioSums(seedTransactions, rates);
       let currentSum = 0;
       for (let i = 0; i < currentTransactions.length; i++) {
         const tx = currentTransactions[i];
         if (tx && matcher.match(tx)) {
-          currentSum += matcher.impact(tx);
+          currentSum += matcher.impact(tx, rates);
         }
       }
       const seedSum = seedSums[portfolioKey] || 0;
@@ -529,8 +540,14 @@
           ? resolveState().transactions
           : (Array.isArray(global.PFD?.state?.transactions) ? global.PFD.state.transactions : null));
       if (!Array.isArray(current)) return baseVal;
-      const delta = this.computePortfolioDelta(key, current, seedTransactions);
-      return Math.round((baseVal + delta) * 100) / 100;
+      const effectiveRates = rates || resolveState()?.exchangeRates || null;
+      const deltaCzk = this.computePortfolioDelta(key, current, seedTransactions, effectiveRates);
+      const Models = global.PFD?.Models;
+      const assetCurr = (asset.currency || 'CZK').toUpperCase().trim();
+      const deltaInAssetCurr = (Models && assetCurr !== 'CZK')
+        ? Models.convertCurrency(deltaCzk, 'CZK', assetCurr, effectiveRates)
+        : deltaCzk;
+      return Math.round((baseVal + deltaInAssetCurr) * 100) / 100;
     },
 
     /**
@@ -551,8 +568,9 @@
       const txs = hasTxs ? state.transactions : null;
       const seedTxs = global.PFD?.SEED?.transactions || global.PFD_SEED?.transactions || null;
       const today = new Date().toISOString().slice(0, 10);
+      const Models = global.PFD?.Models;
       // Single-pass portfolio delta calculation instead of scanning transactions once per asset
-      const portfolioDeltas = hasTxs ? this.computeAllPortfolioDeltas(txs, seedTxs) : null;
+      const portfolioDeltas = hasTxs ? this.computeAllPortfolioDeltas(txs, seedTxs, state.exchangeRates) : null;
 
       ['liquid', 'nonLiquid', 'deposits', 'realEstate'].forEach(cat => {
         if (Array.isArray(state.assets[cat])) {
@@ -582,8 +600,12 @@
                 if (!a.baselineDate) a.baselineDate = today;
               }
               const baseVal = Number(a.baselineValue !== undefined ? a.baselineValue : (a.value || 0));
-              const delta = portfolioDeltas[key] || 0;
-              a.value = Math.round((baseVal + delta) * 100) / 100;
+              const deltaCzk = portfolioDeltas[key] || 0;
+              const assetCurr = (a.currency || 'CZK').toUpperCase().trim();
+              const deltaInAssetCurr = (Models && assetCurr !== 'CZK')
+                ? Models.convertCurrency(deltaCzk, 'CZK', assetCurr, state.exchangeRates)
+                : deltaCzk;
+              a.value = Math.round((baseVal + deltaInAssetCurr) * 100) / 100;
             }
           });
         }
@@ -608,7 +630,7 @@
       const effectiveRates = Models ? Models.getRates(rates || st?.exchangeRates) : {};
       // Single-pass portfolio delta calculation for all linked assets
       const portfolioDeltas = Array.isArray(st?.transactions)
-        ? this.computeAllPortfolioDeltas(st.transactions)
+        ? this.computeAllPortfolioDeltas(st.transactions, null, effectiveRates)
         : {};
 
       const mapAsset = (asset, category) => {
@@ -625,7 +647,7 @@
         if (category === 'realEstate') {
           mv = asset.marketValue !== undefined ? Number(asset.marketValue) : Number(asset.value || 0);
           ml = asset.mortgageLeft !== undefined ? Number(asset.mortgageLeft) : 0;
-          netEquity = Math.max(0, mv - ml);
+          netEquity = mv - ml;
           rawVal = netEquity;
         } else if (isRsu && Number(asset.shares) > 0) {
           rsuVal = this.computeRsuValuation(asset, effectiveRates);
@@ -640,7 +662,7 @@
           rawVal = Number(asset.value || 0);
         }
 
-        const assetCurr = (asset.currency || 'CZK').toUpperCase().trim();
+        const assetCurr = (asset.currency || (category === 'realEstate' ? 'EUR' : 'CZK')).toUpperCase().trim();
         let converted = Models ? Models.convertCurrency(rawVal, assetCurr, curr, effectiveRates) : rawVal;
 
         const item = {
@@ -684,7 +706,10 @@
             item.unrealizedPnLNative = rsuVal.unrealizedPnLNative;
             item.avgPrice = rsuVal.avgPrice;
             item.pnlPercent = rsuVal.pnlPercent;
-            item.delta = Math.round((rsuVal.valueInCzk - baseVal) * 100) / 100;
+            const baseValInHoldingCurr = Models
+              ? Models.convertCurrency(baseVal, assetCurr, rsuVal.holdingCurrency, effectiveRates)
+              : baseVal;
+            item.delta = Math.round((rsuVal.marketValueNative - baseValInHoldingCurr) * 100) / 100;
           }
         }
 
@@ -760,8 +785,8 @@
 
       const includeVirtualIbkr = options.includeVirtualIbkr !== false;
       const virtualIbkrRows = [];
-      if (ibkrMainCount > 0 || ibkrData.totals.main.marketValue > 0) virtualIbkrRows.push(ibkrMainRow);
-      if (ibkrSecCount > 0 || ibkrData.totals.secondary.marketValue > 0) virtualIbkrRows.push(ibkrSecondaryRow);
+      if (ibkrMainCount > 0 || ibkrData.totals.main.marketValue !== 0) virtualIbkrRows.push(ibkrMainRow);
+      if (ibkrSecCount > 0 || ibkrData.totals.secondary.marketValue !== 0) virtualIbkrRows.push(ibkrSecondaryRow);
       if (ibkrData.accounts && typeof ibkrData.accounts === 'object') {
         Object.keys(ibkrData.accounts).forEach(accKey => {
           if (accKey === 'main' || accKey === 'secondary') return;
@@ -929,7 +954,7 @@
       const sumCb = arr => arr.reduce((acc, h) => acc + h.costBasis, 0);
 
       // Compute dynamic cash delta for IBKR Main and Secondary Portfolio in a single pass (or reuse precomputed)
-      const deltas = precomputedDeltas || (Array.isArray(st?.transactions) ? this.computeAllPortfolioDeltas(st.transactions) : {});
+      const deltas = precomputedDeltas || (Array.isArray(st?.transactions) ? this.computeAllPortfolioDeltas(st.transactions, null, effectiveRates) : {});
       const mainCashDelta = deltas.ibkr_main || 0;
       const secCashDelta = deltas.ibkr_secondary || 0;
 
@@ -1218,9 +1243,10 @@
         st.exchangeRates = Object.assign({}, st.exchangeRates || {}, normalizedMock, { lastUpdated: today });
       } else if (Models && typeof Models.fetchDailyRates === 'function' && st.exchangeRates?.lastUpdated !== today) {
         try {
-          const freshRates = await Models.fetchDailyRates();
-          if (freshRates && freshRates.EUR && freshRates.USD) {
-            st.exchangeRates = Object.assign({}, st.exchangeRates || {}, freshRates);
+          const freshRes = await Models.fetchDailyRates({ force, currentRates: st.exchangeRates });
+          const ratesPayload = (freshRes && freshRes.rates && typeof freshRes.rates === 'object') ? freshRes.rates : freshRes;
+          if (ratesPayload && ratesPayload.EUR && ratesPayload.USD) {
+            st.exchangeRates = Object.assign({}, st.exchangeRates || {}, ratesPayload);
           }
         } catch (e) {
           // Keep existing exchange rates on error
@@ -1244,7 +1270,9 @@
           const prevPrice = Number(asset.lastPrice || quote.price);
           asset.lastPrice = quote.price;
           if (Number(asset.shares) > 0) {
-            asset.dailyPnL = Math.round(Number(asset.shares) * (quote.price - prevPrice) * 100) / 100;
+            const pCurr = String(asset.priceCurrency || quote.currency || 'USD').trim();
+            const priceDiff = pCurr === 'GBp' ? (quote.price - prevPrice) / 100.0 : (quote.price - prevPrice);
+            asset.dailyPnL = Math.round(Number(asset.shares) * priceDiff * 100) / 100;
           }
         }
 
@@ -1386,7 +1414,9 @@
           const prevPrice = Number(asset.lastPrice || quote.price);
           asset.lastPrice = quote.price;
           if (Number(asset.shares) > 0) {
-            asset.dailyPnL = Math.round(Number(asset.shares) * (quote.price - prevPrice) * 100) / 100;
+            const pCurr = String(asset.priceCurrency || quote.currency || 'USD').trim();
+            const priceDiff = pCurr === 'GBp' ? (quote.price - prevPrice) / 100.0 : (quote.price - prevPrice);
+            asset.dailyPnL = Math.round(Number(asset.shares) * priceDiff * 100) / 100;
           }
         }
 
@@ -1497,6 +1527,9 @@
 
       if (updates.costBasis !== undefined) {
         updated.costBasis = updates.costBasis === null || updates.costBasis === '' ? null : Math.abs(parseFloat(updates.costBasis) || 0);
+        if (updates.avgPrice === null) {
+          updated.avgPrice = null;
+        }
       } else if (updates.avgPrice !== undefined && updates.avgPrice !== null && updates.avgPrice !== '') {
         const avgP = Math.abs(parseFloat(updates.avgPrice) || 0);
         updated.avgPrice = avgP;
@@ -1580,11 +1613,16 @@
         shares: totalShares
       });
 
-      if (options.costBasis === undefined && options.avgPrice === undefined && existingShares > 0 && found.asset.costBasis !== null && found.asset.costBasis !== undefined) {
-        const priceForNewShares = Number(options.lastPrice || found.asset.lastPrice || 0);
-        const pCurr = options.priceCurrency || found.asset.priceCurrency || 'USD';
-        const addedCost = pCurr === 'GBp' ? added * (priceForNewShares / 100.0) : added * priceForNewShares;
-        updates.costBasis = Number(found.asset.costBasis) + addedCost;
+      if (options.costBasis === undefined && options.avgPrice === undefined) {
+        if (options.replaceShares) {
+          updates.costBasis = null;
+          updates.avgPrice = null;
+        } else if (existingShares > 0 && found.asset.costBasis !== null && found.asset.costBasis !== undefined) {
+          const priceForNewShares = Number(options.lastPrice || found.asset.lastPrice || 0);
+          const pCurr = options.priceCurrency || found.asset.priceCurrency || 'USD';
+          const addedCost = pCurr === 'GBp' ? added * (priceForNewShares / 100.0) : added * priceForNewShares;
+          updates.costBasis = Number(found.asset.costBasis) + addedCost;
+        }
       }
 
       return this.updateRsuHolding(targetId, updates, st);
@@ -1649,17 +1687,22 @@
     },
 
     /**
-     * Find an IBKR or RSU holding by ID or symbol
+     * Find an IBKR or RSU holding by ID or symbol (optionally scoped to a specific accountKey).
      * @param {string} idOrSymbol
      * @param {Object} [state]
+     * @param {string} [accountFilter]
      * @returns {{ holding: Object, accountKey: string, account: string, index: number, isRsu?: boolean } | null}
      */
-    getHoldingById(idOrSymbol, state = null) {
+    getHoldingById(idOrSymbol, state = null, accountFilter = null) {
       const st = resolveState(state);
       if (!st || !st.assets) return null;
 
       const ibkr = st.assets.ibkr || st.ibkrHoldings || {};
-      const accounts = Object.keys(ibkr);
+      const accFilterClean = accountFilter ? String(accountFilter).trim() : null;
+      const accFilterLower = accFilterClean ? accFilterClean.toLowerCase() : null;
+      const accounts = accFilterClean
+        ? Object.keys(ibkr).filter(k => k === accFilterClean || k.toLowerCase() === accFilterLower)
+        : Object.keys(ibkr);
       const target = String(idOrSymbol || '').toLowerCase().trim();
 
       for (const acc of accounts) {
@@ -1689,7 +1732,11 @@
       }
 
       // Check RSU holdings in liquid / nonLiquid
-      const rsuCategories = ['liquid', 'nonLiquid'];
+      const rsuCategories = !accFilterLower
+        ? ['liquid', 'nonLiquid']
+        : (accFilterLower === 'rsu_vested' || accFilterLower === 'vested'
+          ? ['liquid']
+          : (accFilterLower === 'rsu_unvested' || accFilterLower === 'unvested' ? ['nonLiquid'] : []));
       for (const cat of rsuCategories) {
         const list = st.assets[cat];
         if (Array.isArray(list)) {
@@ -1765,11 +1812,11 @@
           ? Number(assetData.mortgageYears) : null;
         mi = assetData.mortgageInterest !== null && assetData.mortgageInterest !== undefined && assetData.mortgageInterest !== ''
           ? Number(assetData.mortgageInterest) : null;
-        val = Math.max(0, mv - ml);
+        val = mv - ml;
       }
 
       const baselineVal = assetData.baselineValue !== undefined
-        ? Math.abs(parseFloat(assetData.baselineValue) || 0)
+        ? (group === 'realEstate' ? (parseFloat(assetData.baselineValue) || 0) : Math.abs(parseFloat(assetData.baselineValue) || 0))
         : val;
       const baselineDt = assetData.baselineDate
         ? String(assetData.baselineDate).trim()
@@ -1781,7 +1828,7 @@
         value: val,
         baselineValue: baselineVal,
         baselineDate: baselineDt,
-        currency: (assetData.currency || 'CZK').toUpperCase().trim(),
+        currency: (assetData.currency || (group === 'realEstate' ? 'EUR' : 'CZK')).toUpperCase().trim(),
         institution: String(assetData.institution || '').trim(),
         note: String(assetData.note || '').trim()
       };
@@ -1860,7 +1907,12 @@
         ? state.transactions
         : (resolveState()?.transactions || global.PFD?.state?.transactions || []);
       const seedTxs = global.PFD?.SEED?.transactions || global.PFD_SEED?.transactions || null;
-      const currentDelta = key ? this.computePortfolioDelta(key, txs, seedTxs) : 0;
+      const currentDeltaCzk = key ? this.computePortfolioDelta(key, txs, seedTxs, state?.exchangeRates) : 0;
+      const Models = global.PFD?.Models;
+      const effectiveAssetCurr = (updates.currency || asset.currency || 'CZK').toUpperCase().trim();
+      const currentDelta = (Models && effectiveAssetCurr !== 'CZK')
+        ? Models.convertCurrency(currentDeltaCzk, 'CZK', effectiveAssetCurr, state?.exchangeRates)
+        : currentDeltaCzk;
 
       let newBaseline = asset.baselineValue !== undefined ? asset.baselineValue : asset.value;
       if (updates.baselineValue !== undefined) {
@@ -1871,8 +1923,12 @@
       }
 
       let val = updates.value !== undefined ? Math.abs(parseFloat(updates.value) || 0) : asset.value;
-      let mv = asset.marketValue;
-      let ml = asset.mortgageLeft;
+      let mv = asset.marketValue !== undefined && asset.marketValue !== null
+        ? Number(asset.marketValue)
+        : (targetCat === 'realEstate' ? Number(asset.value || 0) : undefined);
+      let ml = asset.mortgageLeft !== undefined && asset.mortgageLeft !== null
+        ? Number(asset.mortgageLeft)
+        : (targetCat === 'realEstate' ? 0 : undefined);
       let my = asset.mortgageYears;
       let mi = asset.mortgageInterest;
 
@@ -1885,7 +1941,7 @@
         if (updates.mortgageInterest !== undefined) {
           mi = updates.mortgageInterest !== null && updates.mortgageInterest !== '' ? Number(updates.mortgageInterest) : null;
         }
-        val = Math.max(0, (mv || 0) - (ml || 0));
+        val = (mv || 0) - (ml || 0);
         newBaseline = val;
       }
 
@@ -2113,7 +2169,7 @@
           const list = st.assets.ibkr[accountKey] || [];
           const existing = list.find(h => h && String(h.symbol || '').toUpperCase().trim() === sym);
           if (existing) {
-            this.updateHolding(existing.id || existing.symbol, {
+            this.updateHolding(accountKey, existing.id || existing.symbol, {
               account: accountKey,
               accountLabel: accLabel,
               portfolioType: pType,
@@ -2305,11 +2361,13 @@
      * - updateHolding(idOrSymbol, updates, [state])
      */
     updateHolding(arg1, arg2, arg3, arg4) {
+      let accountFilter = null;
       let idOrSymbol = '';
       let updates = {};
       let state = null;
 
       if (typeof arg1 === 'string' && typeof arg2 === 'string') {
+        accountFilter = arg1.trim();
         idOrSymbol = arg2;
         updates = arg3 || {};
         state = resolveState(arg4);
@@ -2319,7 +2377,9 @@
         state = resolveState(arg3);
       }
 
-      const found = this.getHoldingById(idOrSymbol, state);
+      ensureAssetsStructure(state);
+
+      const found = this.getHoldingById(idOrSymbol, state, accountFilter);
       if (!found) return null;
 
       if (found.isRsu) {
@@ -2365,7 +2425,11 @@
         marketValue = shares * lastPrice;
       }
 
-      let costBasis = holding.costBasis;
+      let costBasis = (holding.costBasis !== undefined && holding.costBasis !== null && Number.isFinite(Number(holding.costBasis)))
+        ? Number(holding.costBasis)
+        : (holding.avgPrice !== undefined && holding.avgPrice !== null && Number.isFinite(Number(holding.avgPrice))
+          ? (priceCurrency === 'GBp' ? shares * (Number(holding.avgPrice) / 100.0) : shares * Number(holding.avgPrice))
+          : marketValue);
       if (updates.costBasis !== undefined && updates.costBasis !== null && updates.costBasis !== '') {
         costBasis = Math.abs(parseFloat(updates.costBasis) || 0);
       } else if (updates.avgPrice !== undefined && updates.avgPrice !== null) {
@@ -2380,7 +2444,7 @@
       const unrealizedPnL = marketValue - costBasis;
       const avgPrice = shares > 0
         ? (priceCurrency === 'GBp' ? (costBasis / shares) * 100.0 : costBasis / shares)
-        : holding.avgPrice;
+        : (Number.isFinite(Number(holding.avgPrice)) ? Number(holding.avgPrice) : lastPrice);
 
       const updated = Object.assign({}, holding, {
         symbol: updates.symbol ? String(updates.symbol).toUpperCase().trim() : holding.symbol,
@@ -2415,10 +2479,12 @@
      * - deleteHolding(idOrSymbol, [state])
      */
     deleteHolding(arg1, arg2, arg3) {
+      let accountFilter = null;
       let idOrSymbol = '';
       let state = null;
 
       if (typeof arg1 === 'string' && typeof arg2 === 'string') {
+        accountFilter = arg1.trim();
         idOrSymbol = arg2;
         state = resolveState(arg3);
       } else {
@@ -2426,7 +2492,7 @@
         state = resolveState(arg2);
       }
 
-      const found = this.getHoldingById(idOrSymbol, state);
+      const found = this.getHoldingById(idOrSymbol, state, accountFilter);
       if (!found) return false;
 
       if (found.isRsu) {

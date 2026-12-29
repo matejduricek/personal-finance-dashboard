@@ -79,7 +79,14 @@
     advisorFeedback: {
       rejectedIds: [],
       completedIds: [],
-      entries: []
+      entries: [],
+      learnedPreferences: {
+        suppressedCategories: [],
+        categoryToleranceMultipliers: {},
+        whitelistedMerchants: [],
+        preferredTickers: [],
+        acceptedProviders: []
+      }
     }
   };
 

@@ -54,6 +54,20 @@
       .replace(/'/g, '&#039;');
   }
 
+  // Helpers to safely escape CSS identifiers and double-quoted attribute selector values
+  function escapeCssIdent(str) {
+    const s = String(str === null || str === undefined ? '' : str);
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(s);
+    }
+    return s.replace(/([^\w-])/g, '\\$1');
+  }
+
+  function escapeCssAttr(str) {
+    const s = String(str === null || str === undefined ? '' : str);
+    return s.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\A ').replace(/\r/g, '\\D ').replace(/\f/g, '\\C ');
+  }
+
   // Application controller singleton
   const App = {
     state: null,
@@ -96,7 +110,7 @@
       ibkrSortDirection: 'desc'
     },
     assetModalTriggerEl: null,
-    holdingModalTriggerEl: null,
+    frwModalTriggerEl: null,
 
     // Projections view state
     projView: {
@@ -275,7 +289,7 @@
         });
       }
       if (btnOpen) {
-        btnOpen.addEventListener('click', () => this.openFirstRunWizard());
+        btnOpen.addEventListener('click', () => this.openFirstRunWizard(btnOpen));
       }
       if (btnClose) {
         btnClose.addEventListener('click', () => this.closeFirstRunWizard(true));
@@ -283,6 +297,9 @@
       if (btnSkip) {
         btnSkip.addEventListener('click', () => this.closeFirstRunWizard(true));
       }
+      modal.addEventListener('click', (e) => {
+        if (e.target === modal) this.closeFirstRunWizard(true);
+      });
       if (btnBack) {
         btnBack.addEventListener('click', () => this.setFirstRunStep(Math.max(1, (this._frwStep || 1) - 1)));
       }
@@ -334,9 +351,10 @@
       }
     },
 
-    openFirstRunWizard() {
+    openFirstRunWizard(triggerEl = null) {
       const modal = document.getElementById('modal-first-run-wizard');
       if (!modal) return;
+      this.frwModalTriggerEl = triggerEl || document.activeElement;
       const st = this.state || {};
       const selMain = document.getElementById('frw-main-currency');
       const selSec = document.getElementById('frw-sec-currency');
@@ -350,6 +368,12 @@
       this.syncCountryCombobox('frw-tax-residence', 'frw-tax-residence-search', initialTax);
       if (selTheme) selTheme.value = st.settings?.theme || 'dark';
 
+      // Clear previous numeric inputs when re-opening wizard to prevent duplicate entries
+      ['frw-income', 'frw-housing', 'frw-investing', 'frw-savings', 'frw-investments'].forEach(id => {
+        const input = document.getElementById(id);
+        if (input) input.value = '';
+      });
+
       const curr = (selMain && selMain.value) || 'EUR';
       modal.querySelectorAll('.frw-curr-label').forEach(el => { el.textContent = curr; });
 
@@ -361,6 +385,9 @@
 
       this.setFirstRunStep(1);
       modal.classList.remove('hidden');
+      if (selMain && typeof selMain.focus === 'function') {
+        try { selMain.focus(); } catch (_) {}
+      }
     },
 
     async handleWizardCSVFiles(fileList) {
@@ -464,12 +491,19 @@
     closeFirstRunWizard(markCompleted = true) {
       const modal = document.getElementById('modal-first-run-wizard');
       if (modal) modal.classList.add('hidden');
+      // Revert any unsaved live theme preview back to persisted settings.theme
+      this.applyTheme(this.state?.settings?.theme || 'dark');
       if (markCompleted && this.state) {
         this.state.settings = this.state.settings || {};
         this.state.settings.onboardingCompleted = true;
         if (global.PFD.Storage) {
           global.PFD.Storage.saveState(this.state);
         }
+      }
+      const trigger = this.frwModalTriggerEl;
+      this.frwModalTriggerEl = null;
+      if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+        try { trigger.focus(); } catch (_) {}
       }
     },
 
@@ -956,9 +990,30 @@
     setCurrency(curr) {
       if (!this.state) return;
       if (!this.state.settings) this.state.settings = {};
+      const prevCurr = this.state.settings.currency || this.state.settings.mainCurrency || 'EUR';
       this.state.settings.currency = curr;
       this.advisorReport = null;
       this._rebalanceCustomMonthly = null;
+
+      if (prevCurr !== curr) {
+        const Models = global.PFD.Models;
+        const rates = this.state.exchangeRates || null;
+        if (this.projView && typeof this.projView.contributionOverride === 'number' && Number.isFinite(this.projView.contributionOverride)) {
+          if (Models && typeof Models.convertCurrency === 'function') {
+            this.projView.contributionOverride = Math.round(Models.convertCurrency(this.projView.contributionOverride, prevCurr, curr, rates) * 100) / 100;
+          } else {
+            this.projView.contributionOverride = null;
+          }
+        }
+        if (typeof this._rebalanceLumpSum === 'number' && this._rebalanceLumpSum > 0) {
+          if (Models && typeof Models.convertCurrency === 'function') {
+            this._rebalanceLumpSum = Math.round(Models.convertCurrency(this._rebalanceLumpSum, prevCurr, curr, rates));
+          } else {
+            this._rebalanceLumpSum = 0;
+          }
+        }
+      }
+
       this.renderCurrencyPills();
 
       if (global.PFD.Storage) {
@@ -1469,7 +1524,6 @@
       };
 
       fillSelect('rec-currency', { defaultVal: 'EUR' });
-      fillSelect('holding-price-currency', { includeGbpPence: true, defaultVal: 'EUR' });
       fillSelect('asset-rsu-price-currency', { includeGbpPence: true, defaultVal: 'USD' });
       fillSelect('frw-main-currency', { withNames: true, defaultVal: 'EUR' });
       fillSelect('frw-sec-currency', { withNames: true, defaultVal: 'USD' });
@@ -1547,26 +1601,49 @@
     commitCurrencyWizardSelection(mainCurr, secCurr) {
       if (!this.state) return;
       if (!this.state.settings) this.state.settings = {};
+      const prevCurr = this.state.settings.currency || this.state.settings.mainCurrency || 'EUR';
       this.state.settings.mainCurrency = mainCurr;
       this.state.settings.secondaryCurrency = secCurr;
       this.state.settings.currency = mainCurr;
+      this.advisorReport = null;
+      this._rebalanceCustomMonthly = null;
 
-      if (global.PFD.Storage) {
-        global.PFD.Storage.saveState(this.state);
+      if (prevCurr !== mainCurr) {
+        const Models = global.PFD.Models;
+        const rates = this.state.exchangeRates || null;
+        if (this.projView && typeof this.projView.contributionOverride === 'number' && Number.isFinite(this.projView.contributionOverride)) {
+          if (Models && typeof Models.convertCurrency === 'function') {
+            this.projView.contributionOverride = Math.round(Models.convertCurrency(this.projView.contributionOverride, prevCurr, mainCurr, rates) * 100) / 100;
+          } else {
+            this.projView.contributionOverride = null;
+          }
+        }
+        if (typeof this._rebalanceLumpSum === 'number' && this._rebalanceLumpSum > 0) {
+          if (Models && typeof Models.convertCurrency === 'function') {
+            this._rebalanceLumpSum = Math.round(Models.convertCurrency(this._rebalanceLumpSum, prevCurr, mainCurr, rates));
+          } else {
+            this._rebalanceLumpSum = 0;
+          }
+        }
       }
-      global.PFD.state = this.state;
 
       this.closeCurrencyWizard();
       this.renderCurrencyPills();
       this.renderFxIndicator();
-      this._rebalanceCustomMonthly = null;
-      this.renderDashboardMetrics();
-      this.renderTable();
-      if (this._activeTab === 'advisor') {
-        this.renderInvestmentAdvisorTab();
+
+      if (global.PFD.Storage) {
+        // Storage.saveState dispatches pfd:state-changed which re-renders the active tab and marks hidden tabs dirty
+        global.PFD.Storage.saveState(this.state);
       } else {
-        this._dirtyAdvisor = true;
+        this.renderDashboardMetrics();
+        this.renderTable();
+        if (this._activeTab === 'advisor') {
+          this.renderInvestmentAdvisorTab();
+        } else {
+          this._dirtyAdvisor = true;
+        }
       }
+      global.PFD.state = this.state;
       this.checkDailyRates(false);
       this.showToast(`Currencies updated: Main ${mainCurr}, Secondary ${secCurr}. Dashboard recalculated.`, 'success', 3200);
     },
@@ -2167,14 +2244,20 @@
               const mvStr = Models.formatCurrency(a.marketValue !== undefined ? a.marketValue : a.originalValue, a.currency);
               const mlStr = Models.formatCurrency(a.mortgageLeft !== undefined ? a.mortgageLeft : 0, a.currency);
               reDetails = `Market: ${mvStr} · Mortgage: ${mlStr}`;
-              if (a.mortgageYears) reDetails += ` · ${a.mortgageYears}y left`;
-              if (a.mortgageInterest) reDetails += ` · ${a.mortgageInterest}% p.a.`;
+              const mYears = Number(a.mortgageYears);
+              if (a.mortgageYears !== null && a.mortgageYears !== undefined && a.mortgageYears !== '' && Number.isFinite(mYears) && mYears > 0) {
+                reDetails += ` · ${mYears}y left`;
+              }
+              const mInterest = Number(a.mortgageInterest);
+              if (a.mortgageInterest !== null && a.mortgageInterest !== undefined && a.mortgageInterest !== '' && Number.isFinite(mInterest) && mInterest > 0) {
+                reDetails += ` · ${mInterest}% p.a.`;
+              }
 
               rows += `
                 <tr data-asset-id="${escapeHtml(a.id)}">
                   <td>
                     <div style="font-weight: 600; color: var(--text-primary);">${escapeHtml(a.name)}</div>
-                    <div class="text-muted" style="font-size: 0.75rem;">${a.note ? `${escapeHtml(a.note)} · ` : ''}${reDetails}</div>
+                    <div class="text-muted" style="font-size: 0.75rem;">${a.note ? `${escapeHtml(a.note)} · ` : ''}${escapeHtml(reDetails)}</div>
                   </td>
                   <td><span class="badge ${catBadge}" style="background-color: var(--success-bg); color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);">${escapeHtml(catLabel)}</span></td>
                   <td>${escapeHtml(a.institution || '—')}</td>
@@ -2566,18 +2649,11 @@
         });
       });
 
-      // 3. Add Asset and Add Holding buttons
+      // 3. Add Asset button
       const btnAddAsset = document.getElementById('btn-add-asset');
       if (btnAddAsset) {
         btnAddAsset.addEventListener('click', () => {
           this.openAssetModal(null, btnAddAsset);
-        });
-      }
-
-      const btnAddHolding = document.getElementById('btn-add-holding');
-      if (btnAddHolding) {
-        btnAddHolding.addEventListener('click', () => {
-          this.openHoldingModal(null, btnAddHolding);
         });
       }
 
@@ -2642,31 +2718,6 @@
           }
         });
       }
-
-      // 6. RSU table row actions (Edit / Reset) via event delegation
-      const rsuTbody = document.getElementById('rsu-tbody');
-      if (rsuTbody) {
-        rsuTbody.addEventListener('click', (e) => {
-          const btnEdit = e.target.closest('.btn-edit-holding');
-          const btnDel = e.target.closest('.btn-delete-holding');
-
-          if (btnEdit) {
-            const holdingId = btnEdit.dataset.holdingId;
-            this.openAssetModalForHolding(holdingId, btnEdit);
-          } else if (btnDel) {
-            const holdingId = btnDel.dataset.holdingId;
-            const holdingObj = global.PFD.Assets ? global.PFD.Assets.getHoldingById(holdingId, this.state) : null;
-            const sym = holdingObj?.holding?.symbol || 'RSU';
-            this.showConfirmDialog('Reset RSU Holding Shares', `Reset "${sym}" RSU share count to 0 (restoring baseline valuation)?`, () => {
-              if (global.PFD.Assets) {
-                global.PFD.Assets.deleteHolding(holdingId, this.state);
-                this.renderDashboardMetrics();
-                this.showToast(`Reset RSU holding "${sym}" shares`, 'info', 2000);
-              }
-            }, btnDel);
-          }
-        });
-      }
     },
 
     /**
@@ -2713,13 +2764,18 @@
     resolveAssetCurrencyValue(selectId, otherInputId, fallback = 'EUR') {
       const sel = document.getElementById(selectId);
       const otherInput = document.getElementById(otherInputId);
-      if (!sel) return fallback;
+      const safeFallback = (fallback === 'GBp' || /^[A-Z]{3}$/.test(String(fallback || ''))) ? fallback : 'EUR';
+      if (!sel) return safeFallback;
       if (sel.value === '__other__') {
         const raw = (otherInput?.value || '').trim();
-        if (!raw) return fallback;
-        return raw === 'GBp' ? 'GBp' : raw.toUpperCase();
+        if (!raw) return safeFallback;
+        if (raw === 'GBp') return 'GBp';
+        const upper = raw.toUpperCase();
+        return /^[A-Z]{3}$/.test(upper) ? upper : safeFallback;
       }
-      return sel.value || fallback;
+      const val = String(sel.value || '').trim();
+      if (val === 'GBp' || /^[A-Z]{3}$/.test(val)) return val;
+      return safeFallback;
     },
 
     populateAssetHoldingDropdowns(selectedPortfolioType = 'Brokerage', selectedAccountKey = 'main') {
@@ -3023,9 +3079,27 @@
 
       // Toggle required attributes cleanly so browser validation matches active category
       if (nameInput) nameInput.required = !isHolding;
-      if (valInput) valInput.required = !isRealEstate && !isHolding;
+      if (valInput) {
+        valInput.required = !isRealEstate && !isHolding;
+        valInput.disabled = isRealEstate || isHolding;
+      }
       if (mvInput) mvInput.required = isRealEstate;
       if (mlInput) mlInput.required = isRealEstate;
+
+      const assetCurrOther = document.getElementById('asset-currency-other');
+      if (assetCurrOther && currInput) {
+        const needStdOther = !isHolding && currInput.value === '__other__';
+        assetCurrOther.classList.toggle('hidden', !needStdOther);
+        assetCurrOther.required = needStdOther;
+      }
+
+      const holdCurrSel = document.getElementById('asset-holding-price-currency');
+      const holdCurrOther = document.getElementById('asset-holding-price-currency-other');
+      if (holdCurrOther && holdCurrSel) {
+        const needHoldOther = isHolding && holdCurrSel.value === '__other__';
+        holdCurrOther.classList.toggle('hidden', !needHoldOther);
+        holdCurrOther.required = needHoldOther;
+      }
 
       if (holdSymInput) holdSymInput.required = isHolding;
       if (holdNameInput) holdNameInput.required = isHolding;
@@ -3046,15 +3120,15 @@
         saveBtn.textContent = isHolding ? 'Save Holding' : 'Save Asset';
       }
 
-      // Recalculate Real Estate preview
+      // Recalculate Real Estate preview (reflecting negative equity if mortgage > market value)
       if (isRealEstate && mvInput && mlInput && eqCalc) {
         const mv = parseFloat(mvInput.value) || 0;
         const ml = parseFloat(mlInput.value) || 0;
-        const eq = Math.max(0, mv - ml);
-        if (valInput) valInput.value = eq;
-        const curr = currInput?.value || this.state?.settings?.currency || 'EUR';
+        const eq = mv - ml;
+        const curr = this.resolveAssetCurrencyValue('asset-currency', 'asset-currency-other', this.state?.settings?.currency || 'EUR');
         const Models = global.PFD.Models;
         eqCalc.textContent = Models ? Models.formatCurrency(eq, curr) : `${eq.toFixed(2)} ${curr}`;
+        eqCalc.style.color = eq < 0 ? 'var(--danger, #f87171)' : '#10b981';
       }
     },
 
@@ -3062,7 +3136,6 @@
       const sharesInput = document.getElementById('asset-rsu-shares');
       const priceInput = document.getElementById('asset-rsu-last-price');
       const pCurrInput = document.getElementById('asset-rsu-price-currency');
-      const currInput = document.getElementById('asset-currency');
       const valInput = document.getElementById('asset-value');
       const previewEl = document.getElementById('asset-rsu-calc-val');
       if (!sharesInput || !priceInput || !previewEl) return;
@@ -3071,7 +3144,7 @@
       const lastPrice = Math.max(0, parseFloat(priceInput.value) || 0);
       const priceCurr = pCurrInput ? pCurrInput.value : 'USD';
       const holdingCurr = priceCurr === 'GBp' ? 'GBP' : priceCurr;
-      const assetCurr = currInput ? currInput.value : (this.state?.settings?.currency || 'EUR');
+      const assetCurr = this.resolveAssetCurrencyValue('asset-currency', 'asset-currency-other', this.state?.settings?.currency || 'EUR');
       const Models = global.PFD.Models;
       const rates = this.state?.exchangeRates;
 
@@ -3096,70 +3169,18 @@
       }
     },
 
-    openHoldingModal(holdingId = null, triggerEl = null) {
-      this.holdingModalTriggerEl = triggerEl;
-      const modal = document.getElementById('modal-holding');
-      const titleEl = document.getElementById('modal-holding-title');
-      const idInput = document.getElementById('holding-id');
-      const accInput = document.getElementById('holding-account');
-      const symInput = document.getElementById('holding-symbol');
-      const nameInput = document.getElementById('holding-name');
-      const sharesInput = document.getElementById('holding-shares');
-      const priceInput = document.getElementById('holding-last-price');
-      const pCurrInput = document.getElementById('holding-price-currency');
-      const cbInput = document.getElementById('holding-cost-basis');
-
-      if (!modal || !symInput) return;
-
-      if (holdingId) {
-        const found = global.PFD.Assets ? global.PFD.Assets.getHoldingById(holdingId, this.state) : null;
-        if (found && found.holding) {
-          const h = found.holding;
-          if (titleEl) {
-            titleEl.textContent = found.isRsu ? 'Edit RSU Holding (Daily Valuation)' : 'Edit Portfolio Holding';
-          }
-          idInput.value = h.id || '';
-          accInput.value = found.accountKey || 'main';
-          symInput.value = h.symbol || '';
-          nameInput.value = h.name || '';
-          sharesInput.value = h.shares !== undefined ? h.shares : '';
-          priceInput.value = h.lastPrice !== undefined ? h.lastPrice : '';
-          pCurrInput.value = h.priceCurrency || (found.isRsu ? 'USD' : 'EUR');
-          cbInput.value = h.costBasisNative !== undefined && h.shares > 0
-            ? Math.round(h.costBasisNative * 100) / 100
-            : (h.costBasis !== undefined && !found.isRsu ? h.costBasis : '');
-        }
-      } else {
-        if (titleEl) titleEl.textContent = 'Add Portfolio Holding';
-        idInput.value = '';
-        accInput.value = this.assetView.ibkrFilter === 'secondary' ? 'secondary' : 'main';
-        symInput.value = '';
-        nameInput.value = '';
-        sharesInput.value = '';
-        priceInput.value = '';
-        pCurrInput.value = 'EUR';
-        cbInput.value = '';
-      }
-
-      modal.classList.remove('hidden');
-      symInput.focus();
-    },
-
-    closeHoldingModal() {
-      const modal = document.getElementById('modal-holding');
-      if (modal) modal.classList.add('hidden');
-      if (this.holdingModalTriggerEl) {
-        this.holdingModalTriggerEl.focus();
-        this.holdingModalTriggerEl = null;
-      }
-    },
-
     bindAssetModals() {
-      // Asset modal cancel & close
+      // Asset modal cancel, close & backdrop click
+      const assetModal = document.getElementById('modal-asset');
       const btnCloseAsset = document.getElementById('btn-close-asset-modal');
       const btnCancelAsset = document.getElementById('btn-cancel-asset-modal');
       if (btnCloseAsset) btnCloseAsset.addEventListener('click', () => this.closeAssetModal());
       if (btnCancelAsset) btnCancelAsset.addEventListener('click', () => this.closeAssetModal());
+      if (assetModal) {
+        assetModal.addEventListener('click', (e) => {
+          if (e.target === assetModal) this.closeAssetModal();
+        });
+      }
 
       // Real Estate & RSU dynamic category change & live calculation
       const catInput = document.getElementById('asset-category');
@@ -3178,6 +3199,7 @@
       const mvInput = document.getElementById('asset-market-value');
       const mlInput = document.getElementById('asset-mortgage-left');
       const currInput = document.getElementById('asset-currency');
+      const currOtherInput = document.getElementById('asset-currency-other');
       const updateCalc = () => {
         if (catInput && catInput.value === 'realEstate') {
           this.updateAssetModalCategoryView('realEstate');
@@ -3187,6 +3209,7 @@
       if (mvInput) mvInput.addEventListener('input', updateCalc);
       if (mlInput) mlInput.addEventListener('input', updateCalc);
       if (currInput) currInput.addEventListener('change', updateCalc);
+      if (currOtherInput) currOtherInput.addEventListener('input', updateCalc);
 
       // RSU live calculation in Asset Modal
       const rsuSharesInput = document.getElementById('asset-rsu-shares');
@@ -3263,20 +3286,47 @@
             }
 
             const defaultMainCurr = this.state?.settings?.mainCurrency || this.state?.settings?.currency || 'EUR';
+            const priceCurrSel = document.getElementById('asset-holding-price-currency');
+            const priceCurrOther = document.getElementById('asset-holding-price-currency-other');
+            if (priceCurrSel && priceCurrSel.value === '__other__') {
+              const rawC = (priceCurrOther?.value || '').trim();
+              if (rawC !== 'GBp' && !/^[A-Za-z]{3}$/.test(rawC)) {
+                this.showToast('Please enter a valid 3-letter currency code (e.g. EUR, USD, GBP, GBp).', 'warning', 2500);
+                return;
+              }
+            }
             const priceCurr = this.resolveAssetCurrencyValue('asset-holding-price-currency', 'asset-holding-price-currency-other', defaultMainCurr);
             const baseCurr = priceCurr === 'GBp' ? 'GBP' : priceCurr;
+            const symbolVal = (document.getElementById('asset-holding-symbol')?.value || '').toUpperCase().trim();
+            const sharesRaw = parseFloat(document.getElementById('asset-holding-shares')?.value);
+            const lastPriceRaw = parseFloat(document.getElementById('asset-holding-last-price')?.value);
             const cbRaw = document.getElementById('asset-holding-cost-basis')?.value;
+            const cbParsed = (cbRaw !== '' && cbRaw !== undefined) ? parseFloat(cbRaw) : undefined;
+
+            if (!symbolVal) {
+              this.showToast('Please enter a ticker symbol.', 'warning', 2500);
+              return;
+            }
+            if (!Number.isFinite(sharesRaw) || sharesRaw < 0 || !Number.isFinite(lastPriceRaw) || lastPriceRaw < 0) {
+              this.showToast('Shares and price must be valid non-negative numbers.', 'warning', 2500);
+              return;
+            }
+            if (cbParsed !== undefined && (!Number.isFinite(cbParsed) || cbParsed < 0)) {
+              this.showToast('Cost basis must be a valid non-negative number.', 'warning', 2500);
+              return;
+            }
+
             const holdingData = {
               account: accountKey,
               accountLabel,
               portfolioType,
-              symbol: (document.getElementById('asset-holding-symbol')?.value || '').toUpperCase().trim(),
+              symbol: symbolVal,
               name: (document.getElementById('asset-holding-name')?.value || '').trim(),
-              shares: parseFloat(document.getElementById('asset-holding-shares')?.value) || 0,
-              lastPrice: parseFloat(document.getElementById('asset-holding-last-price')?.value) || 0,
+              shares: sharesRaw,
+              lastPrice: lastPriceRaw,
               priceCurrency: priceCurr,
               currency: baseCurr,
-              costBasis: cbRaw !== '' && cbRaw !== undefined ? parseFloat(cbRaw) : undefined
+              costBasis: cbParsed
             };
 
             if (global.PFD.Assets) {
@@ -3300,27 +3350,56 @@
           // Branch B: Standard Asset (Liquid, Non-Liquid, Deposits, Real Estate)
           const id = document.getElementById('asset-id').value.trim();
           const defaultMainCurr = this.state?.settings?.mainCurrency || this.state?.settings?.currency || 'EUR';
+          const stdCurrSel = document.getElementById('asset-currency');
+          const stdCurrOther = document.getElementById('asset-currency-other');
+          if (stdCurrSel && stdCurrSel.value === '__other__') {
+            const rawC = (stdCurrOther?.value || '').trim();
+            if (rawC !== 'GBp' && !/^[A-Za-z]{3}$/.test(rawC)) {
+              this.showToast('Please enter a valid 3-letter currency code (e.g. EUR, USD, GBP).', 'warning', 2500);
+              return;
+            }
+          }
           const currency = this.resolveAssetCurrencyValue('asset-currency', 'asset-currency-other', defaultMainCurr);
 
-          let value = parseFloat(document.getElementById('asset-value').value) || 0;
+          const assetNameVal = document.getElementById('asset-name').value.trim();
+          if (!assetNameVal) {
+            this.showToast('Please enter an asset name.', 'warning', 2500);
+            return;
+          }
+
+          let value = parseFloat(document.getElementById('asset-value').value);
           let marketValue = undefined;
           let mortgageLeft = undefined;
           let mortgageYears = null;
           let mortgageInterest = null;
 
           if (category === 'realEstate') {
-            marketValue = parseFloat(document.getElementById('asset-market-value').value) || 0;
-            mortgageLeft = parseFloat(document.getElementById('asset-mortgage-left').value) || 0;
+            marketValue = parseFloat(document.getElementById('asset-market-value').value);
+            mortgageLeft = parseFloat(document.getElementById('asset-mortgage-left').value);
+            if (!Number.isFinite(marketValue) || marketValue < 0 || !Number.isFinite(mortgageLeft) || mortgageLeft < 0) {
+              this.showToast('Market value and remaining mortgage must be valid non-negative numbers.', 'warning', 2500);
+              return;
+            }
             const yearsRaw = document.getElementById('asset-mortgage-years').value.trim();
             mortgageYears = yearsRaw !== '' && !isNaN(Number(yearsRaw)) ? Number(yearsRaw) : null;
             const interestRaw = document.getElementById('asset-mortgage-interest').value.trim();
             mortgageInterest = interestRaw !== '' && !isNaN(Number(interestRaw)) ? Number(interestRaw) : null;
-            // Net Equity is the effective value
-            value = Math.max(0, marketValue - mortgageLeft);
+            if ((mortgageYears !== null && (!Number.isFinite(mortgageYears) || mortgageYears < 0)) ||
+                (mortgageInterest !== null && (!Number.isFinite(mortgageInterest) || mortgageInterest < 0))) {
+              this.showToast('Mortgage years and interest rate must be non-negative numbers.', 'warning', 2500);
+              return;
+            }
+            // Net Equity is the effective value (reflecting negative equity when mortgage > market value)
+            value = marketValue - mortgageLeft;
+          } else {
+            if (!Number.isFinite(value) || value < 0) {
+              this.showToast('Please enter a valid non-negative asset value.', 'warning', 2500);
+              return;
+            }
           }
 
           const data = {
-            name: document.getElementById('asset-name').value.trim(),
+            name: assetNameVal,
             category,
             value,
             currency,
@@ -3335,12 +3414,17 @@
             const rsuPrice = parseFloat(document.getElementById('asset-rsu-last-price')?.value) || 0;
             const rsuPCurr = document.getElementById('asset-rsu-price-currency')?.value || 'USD';
             const rsuCbRaw = document.getElementById('asset-rsu-cost-basis')?.value.trim();
+            const rsuCb = rsuCbRaw !== '' && rsuCbRaw !== undefined ? parseFloat(rsuCbRaw) : null;
+            if (!Number.isFinite(rsuShares) || rsuShares < 0 || !Number.isFinite(rsuPrice) || rsuPrice < 0 || (rsuCb !== null && (!Number.isFinite(rsuCb) || rsuCb < 0))) {
+              this.showToast('RSU shares, price, and cost basis must be non-negative numbers.', 'warning', 2500);
+              return;
+            }
             data.isRsu = true;
             data.symbol = (rsuSym || 'RSU').toUpperCase();
             data.shares = rsuShares;
             data.lastPrice = rsuPrice;
             data.priceCurrency = rsuPCurr;
-            data.costBasis = rsuCbRaw !== '' && rsuCbRaw !== undefined ? parseFloat(rsuCbRaw) : null;
+            data.costBasis = rsuCb;
           }
 
           if (category === 'realEstate') {
@@ -3364,64 +3448,6 @@
           }
 
           this.closeAssetModal();
-          this.renderDashboardMetrics();
-        });
-      }
-
-      // Holding modal cancel & close
-      const btnCloseHolding = document.getElementById('btn-close-holding-modal');
-      const btnCancelHolding = document.getElementById('btn-cancel-holding-modal');
-      if (btnCloseHolding) btnCloseHolding.addEventListener('click', () => this.closeHoldingModal());
-      if (btnCancelHolding) btnCancelHolding.addEventListener('click', () => this.closeHoldingModal());
-
-      // Pre-fill RSU defaults when switching account dropdown in #modal-holding
-      const holdingAccSelect = document.getElementById('holding-account');
-      if (holdingAccSelect) {
-        holdingAccSelect.addEventListener('change', () => {
-          const acc = holdingAccSelect.value;
-          if (acc === 'rsu_vested' || acc === 'rsu_unvested') {
-            const pCurrInput = document.getElementById('holding-price-currency');
-            if (pCurrInput) pCurrInput.value = 'USD';
-          }
-        });
-      }
-
-      // Holding modal submit
-      const formHolding = document.getElementById('form-holding');
-      if (formHolding) {
-        formHolding.addEventListener('submit', (e) => {
-          e.preventDefault();
-          const id = document.getElementById('holding-id').value.trim();
-          const acc = document.getElementById('holding-account').value;
-          const priceCurr = document.getElementById('holding-price-currency').value;
-          const baseCurr = priceCurr === 'GBp' ? 'GBP' : priceCurr;
-          const data = {
-            account: acc,
-            symbol: document.getElementById('holding-symbol').value.toUpperCase().trim(),
-            name: document.getElementById('holding-name').value.trim(),
-            shares: parseFloat(document.getElementById('holding-shares').value) || 0,
-            lastPrice: parseFloat(document.getElementById('holding-last-price').value) || 0,
-            priceCurrency: priceCurr,
-            currency: baseCurr,
-            costBasis: document.getElementById('holding-cost-basis').value !== ''
-              ? parseFloat(document.getElementById('holding-cost-basis').value)
-              : undefined
-          };
-
-          if (global.PFD.Assets) {
-            if (id) {
-              global.PFD.Assets.updateHolding(id, data, this.state);
-              this.showToast(`Updated holding "${data.symbol}"`, 'success', 2000);
-            } else {
-              global.PFD.Assets.addHolding(data, this.state);
-              this.showToast(`Added holding "${data.symbol}"`, 'success', 2000);
-            }
-            if ((acc === 'rsu_vested' || acc === 'rsu_unvested') && data.shares > 0) {
-              this.checkDailyRsuValuations(true);
-            }
-          }
-
-          this.closeHoldingModal();
           this.renderDashboardMetrics();
         });
       }
@@ -3594,8 +3620,12 @@
         } else {
           if (labelExtra) labelExtra.textContent = 'Secondary (30y)';
           const sec30 = milestones.secondary30 || milestones.y30;
+          const secDefaults = (typeof Projections.getScenarioDefaults === 'function')
+            ? Projections.getScenarioDefaults(this.state, 'secondary', activeCurr, rates)
+            : { defaultPMT: 0 };
+          const secMonthlyPmt = Number(secDefaults?.defaultPMT) || 0;
           statExtra.textContent = formatM(sec30.futureValue);
-          subExtra.textContent = `Secondary portfolio (${Math.round(sec30.totalContributions / 360).toLocaleString('en-US').replace(/,/g, ' ')} ${activeCurr}/mo)`;
+          subExtra.textContent = `Secondary portfolio (${Math.round(secMonthlyPmt).toLocaleString('en-US').replace(/,/g, ' ')} ${activeCurr}/mo)`;
         }
       }
 
@@ -3774,7 +3804,7 @@
           const id = document.getElementById('rec-id').value;
           const name = document.getElementById('rec-name').value.trim();
           const group = document.getElementById('rec-group').value;
-          const amount = parseFloat(document.getElementById('rec-amount').value) || 0;
+          const amount = parseFloat(document.getElementById('rec-amount').value);
           const paidFrom = document.getElementById('rec-paid-from').value;
           const currency = document.getElementById('rec-currency').value;
           const cadenceEl = document.getElementById('rec-cadence');
@@ -3784,6 +3814,10 @@
 
           if (!name) {
             this.showToast('Please enter an item name', 'error', 3000);
+            return;
+          }
+          if (!Number.isFinite(amount) || amount < 0) {
+            this.showToast('Please enter a valid non-negative amount.', 'warning', 2500);
             return;
           }
 
@@ -3819,7 +3853,7 @@
           this.closeRecurringModal();
           this.renderDashboardMetrics();
           if (id) {
-            const newEditBtn = document.querySelector(`#row-${id} .btn-edit-rec`);
+            const newEditBtn = document.querySelector(`#row-${escapeCssIdent(id)} .btn-edit-rec`);
             if (newEditBtn) newEditBtn.focus();
           }
         });
@@ -3969,15 +4003,15 @@
         if (s.currentAmount > 0) {
           amountsHtml = `
             <div class="sug-amounts-row">
-              <span class="amount-current">${formatVal(s.currentAmount, sugCurr)}</span>
+              <span class="amount-current">${escapeHtml(formatVal(s.currentAmount, sugCurr))}</span>
               <span class="amount-arrow">&rarr;</span>
-              <span class="amount-suggested">${formatVal(s.suggestedAmount, sugCurr)}/mo</span>
+              <span class="amount-suggested">${escapeHtml(formatVal(s.suggestedAmount, sugCurr))}/mo</span>
             </div>
           `;
         } else {
           amountsHtml = `
             <div class="sug-amounts-row">
-              <span class="amount-suggested">${formatVal(s.suggestedAmount, sugCurr)}/month</span>
+              <span class="amount-suggested">${escapeHtml(formatVal(s.suggestedAmount, sugCurr))}/month</span>
             </div>
           `;
         }
@@ -4111,10 +4145,11 @@
         if (item.group === 'subscription' && Recurring && typeof Recurring.evaluateSubscriptionStatus === 'function') {
           const evalStatus = Recurring.evaluateSubscriptionStatus(item, this.state.transactions || []);
           const lastDateStr = evalStatus.latestChargeDate || evalStatus.lastChargeDate;
+          const safeLastDate = escapeHtml(lastDateStr || '');
           if (evalStatus.status === 'cancelled') {
-            statusBadge = `<span class="badge badge-cancelled" style="font-size: 0.68rem; padding: 0.1rem 0.45rem; margin-left: 0.35rem; background: var(--success-bg); color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);" title="${ lastDateStr ? 'Last billed ' + lastDateStr : 'No charges in last renewal cycle' }">Successfully Cancelled</span>`;
+            statusBadge = `<span class="badge badge-cancelled" style="font-size: 0.68rem; padding: 0.1rem 0.45rem; margin-left: 0.35rem; background: var(--success-bg); color: var(--success); border: 1px solid color-mix(in srgb, var(--success) 30%, transparent);" title="${ lastDateStr ? 'Last billed ' + safeLastDate : 'No charges in last renewal cycle' }">Successfully Cancelled</span>`;
           } else if (evalStatus.status === 'paused_leak' || evalStatus.status === 'unused_leak' || evalStatus.isLeak) {
-            statusBadge = `<span class="badge badge-leak" style="font-size: 0.68rem; padding: 0.1rem 0.45rem; margin-left: 0.35rem; background: var(--warning-bg); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);" title="Charged in last renewal cycle (${lastDateStr || ''})">Active Charge Leak</span>`;
+            statusBadge = `<span class="badge badge-leak" style="font-size: 0.68rem; padding: 0.1rem 0.45rem; margin-left: 0.35rem; background: var(--warning-bg); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 30%, transparent);" title="Charged in last renewal cycle (${safeLastDate})">Active Charge Leak</span>`;
           }
         }
 
@@ -4155,7 +4190,7 @@
             </td>
             <td>${groupBadge}</td>
             <td>${paidBadge}</td>
-            <td class="th-amount tabular-nums" style="font-weight: 700;">${formattedAmount}</td>
+            <td class="th-amount tabular-nums" style="font-weight: 700;">${escapeHtml(formattedAmount)}</td>
             <td class="th-actions">
               <div style="display: flex; gap: 0.35rem; justify-content: flex-end;">
                 <button type="button" class="btn btn-sm btn-ghost btn-edit-rec" data-rec-id="${escapeHtml(item.id)}" title="Edit recurring item">
@@ -4919,8 +4954,10 @@
           if (isInv) {
             const accName = global.PFD.Assets?.getInvestmentAccountName(tx) || 'Investment';
             if (tx.ticker) {
-              const priceText = (tx.stockPrice !== undefined && tx.stockPrice !== null) ? ` @ ${tx.stockPrice}` : '';
-              invTag = ` <button type="button" class="btn-investment-badge btn-open-inv-ticker" data-id="${escapeHtml(tx.id)}" title="Investment purchase (${escapeHtml(accName)}): ${escapeHtml(tx.ticker)}${priceText} — Click to edit">📈 ${escapeHtml(tx.ticker)}${priceText}</button>`;
+              const parsedPrice = (tx.stockPrice !== undefined && tx.stockPrice !== null && tx.stockPrice !== '') ? Number(tx.stockPrice) : NaN;
+              const priceText = Number.isFinite(parsedPrice) ? ` @ ${parsedPrice}` : '';
+              const safePriceText = escapeHtml(priceText);
+              invTag = ` <button type="button" class="btn-investment-badge btn-open-inv-ticker" data-id="${escapeHtml(tx.id)}" title="Investment purchase (${escapeHtml(accName)}): ${escapeHtml(tx.ticker)}${safePriceText} — Click to edit">📈 ${escapeHtml(tx.ticker)}${safePriceText}</button>`;
               invActionBtn = `<button type="button" class="btn btn-sm btn-outline-primary btn-open-inv-ticker" data-id="${escapeHtml(tx.id)}" title="Edit Ticker &amp; Stock Price">Ticker</button>`;
             } else {
               invTag = ` <button type="button" class="btn-add-ticker btn-open-inv-ticker" data-id="${escapeHtml(tx.id)}" title="Transfer to ${escapeHtml(accName)} detected — Click to add ticker symbol and purchase price">➕ Add Ticker</button>`;
@@ -4940,7 +4977,7 @@
                 <div class="tx-desc" title="${escapeHtml(tx.description || '')}">${escapeHtml(tx.description || '')}${notesTag}${invTag}</div>
               </td>
               <td>${categoryPill}</td>
-              <td class="td-amount ${amountClass} tabular-nums">${formattedAmount}</td>
+              <td class="td-amount ${amountClass} tabular-nums">${escapeHtml(formattedAmount)}</td>
               <td class="td-actions">
                 ${invActionBtn}
                 <button type="button" class="btn btn-sm btn-outline btn-edit-tx" data-id="${escapeHtml(tx.id)}" title="Edit transaction">Edit</button>
@@ -5219,7 +5256,7 @@
             this.renderTable();
 
             // After renderTable(), ensure focus is restored to the edited row's button if trigger was re-rendered
-            const newBtn = document.querySelector(`.btn-edit-tx[data-id="${id}"]`);
+            const newBtn = document.querySelector(`.btn-edit-tx[data-id="${escapeCssAttr(id)}"]`);
             if (newBtn && typeof newBtn.focus === 'function') {
               try { newBtn.focus(); } catch (_) {}
             }
@@ -5321,7 +5358,7 @@
         if (document.contains(trigger)) {
           try { trigger.focus(); } catch (_) {}
         } else if (txId) {
-          const newBtn = document.querySelector(`.btn-edit-tx[data-id="${txId}"]`);
+          const newBtn = document.querySelector(`.btn-edit-tx[data-id="${escapeCssAttr(txId)}"]`);
           if (newBtn && typeof newBtn.focus === 'function') {
             try { newBtn.focus(); } catch (_) {}
           }
@@ -5363,7 +5400,7 @@
             this.renderDashboardMetrics();
 
             // Restore focus
-            const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${id}"]`);
+            const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${escapeCssAttr(id)}"]`);
             if (newBtn && typeof newBtn.focus === 'function') {
               try { newBtn.focus(); } catch (_) {}
             }
@@ -5414,7 +5451,7 @@
             this.renderDashboardMetrics();
 
             // Restore focus
-            const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${id}"]`);
+            const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${escapeCssAttr(id)}"]`);
             if (newBtn && typeof newBtn.focus === 'function') {
               try { newBtn.focus(); } catch (_) {}
             }
@@ -5495,7 +5532,7 @@
         if (document.contains(trigger)) {
           try { trigger.focus(); } catch (_) {}
         } else if (txId) {
-          const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${txId}"]`);
+          const newBtn = document.querySelector(`.btn-open-inv-ticker[data-id="${escapeCssAttr(txId)}"]`);
           if (newBtn && typeof newBtn.focus === 'function') {
             try { newBtn.focus(); } catch (_) {}
           }
@@ -5622,7 +5659,7 @@
       if (modal) modal.classList.remove('hidden');
 
       // Set initial focus to cancel button (safe default action)
-      const cancelBtn = document.getElementById('confirm-dialog-cancel') || document.getElementById('btn-confirm-cancel');
+      const cancelBtn = document.getElementById('btn-confirm-cancel');
       if (cancelBtn && typeof cancelBtn.focus === 'function') {
         cancelBtn.focus();
       }
@@ -5787,8 +5824,17 @@
         const selector = 'button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href]:not([disabled]), [tabindex]:not([tabindex="-1"])';
         const elements = Array.from(container.querySelectorAll(selector));
         return elements.filter(el => {
-          if (el.disabled || el.getAttribute('aria-hidden') === 'true') return false;
-          if (el.style.display === 'none' || el.style.visibility === 'hidden') return false;
+          if (!el || el.disabled || el.getAttribute('aria-hidden') === 'true') return false;
+          if (el.classList && el.classList.contains('hidden')) return false;
+          if (el.style && (el.style.display === 'none' || el.style.visibility === 'hidden')) return false;
+          if (typeof el.closest === 'function' && el.closest('.hidden')) return false;
+          let p = el.parentElement;
+          while (p && p !== container) {
+            if ((p.classList && p.classList.contains('hidden')) || (p.style && (p.style.display === 'none' || p.style.visibility === 'hidden'))) {
+              return false;
+            }
+            p = p.parentElement;
+          }
           return true;
         });
       };
@@ -5797,69 +5843,44 @@
         return modal && !modal.classList.contains('hidden');
       };
 
+      const getActiveModalEntry = () => {
+        const modalEntries = [
+          { id: 'confirm-dialog', close: () => this.closeConfirmDialog() },
+          { id: 'edit-tx-modal', close: () => this.closeEditModal() },
+          { id: 'modal-recurring', close: () => this.closeRecurringModal() },
+          { id: 'modal-asset', close: () => this.closeAssetModal() },
+          { id: 'modal-fx', close: () => this.closeFxModal() },
+          { id: 'modal-investment-ticker', close: () => this.closeInvestmentTickerModal() },
+          { id: 'modal-advisor-insights', close: () => this.closeAdvisorModal() },
+          { id: 'modal-family-contrib', close: () => this.closeFamilyContribModal() },
+          { id: 'modal-currency-wizard', close: () => this.closeCurrencyWizard() },
+          { id: 'modal-first-run-wizard', close: () => this.closeFirstRunWizard(true) }
+        ];
+        for (let i = 0; i < modalEntries.length; i++) {
+          const el = document.getElementById(modalEntries[i].id);
+          if (isModalOpen(el)) {
+            return { el, close: modalEntries[i].close };
+          }
+        }
+        return null;
+      };
+
       // 1. Keyboard event listener for Escape key and Tab focus trapping
       window.addEventListener('keydown', (e) => {
-        const confirmModal = document.getElementById('confirm-dialog');
-        const editModal = document.getElementById('edit-tx-modal');
-        const recModal = document.getElementById('modal-recurring');
-        const assetModal = document.getElementById('modal-asset');
-        const holdingModal = document.getElementById('modal-holding');
-        const fxModal = document.getElementById('modal-fx');
-        const invModal = document.getElementById('modal-investment-ticker');
-        const advisorModal = document.getElementById('modal-advisor-insights');
-        const familyModal = document.getElementById('modal-family-contrib');
-        const cwModal = document.getElementById('modal-currency-wizard');
-
-        const isConfirmOpen = isModalOpen(confirmModal);
-        const isEditOpen = isModalOpen(editModal);
-        const isRecOpen = isModalOpen(recModal);
-        const isAssetOpen = isModalOpen(assetModal);
-        const isHoldingOpen = isModalOpen(holdingModal);
-        const isFxOpen = isModalOpen(fxModal);
-        const isInvOpen = isModalOpen(invModal);
-        const isAdvisorOpen = isModalOpen(advisorModal);
-        const isFamilyOpen = isModalOpen(familyModal);
-        const isCwOpen = isModalOpen(cwModal);
-
-        if (!isConfirmOpen && !isEditOpen && !isRecOpen && !isAssetOpen && !isHoldingOpen && !isFxOpen && !isInvOpen && !isAdvisorOpen && !isFamilyOpen && !isCwOpen) return;
+        const activeEntry = getActiveModalEntry();
+        if (!activeEntry) return;
+        const activeModal = activeEntry.el;
 
         // Escape Key Handling: immediately closes the active modal
         if (e.key === 'Escape' || e.key === 'Esc') {
           e.preventDefault();
           e.stopPropagation();
-          if (isConfirmOpen) {
-            this.closeConfirmDialog();
-          } else if (isEditOpen) {
-            this.closeEditModal();
-          } else if (isRecOpen) {
-            this.closeRecurringModal();
-          } else if (isAssetOpen) {
-            this.closeAssetModal();
-          } else if (isHoldingOpen) {
-            this.closeHoldingModal();
-          } else if (isFxOpen) {
-            this.closeFxModal();
-          } else if (isInvOpen) {
-            this.closeInvestmentTickerModal();
-          } else if (isAdvisorOpen) {
-            this.closeAdvisorModal();
-          } else if (isFamilyOpen) {
-            this.closeFamilyContribModal();
-          } else if (isCwOpen) {
-            this.closeCurrencyWizard();
-          }
+          activeEntry.close();
           return;
         }
 
         // Focus Trapping: Tab / Shift+Tab cycling within active modal
         if (e.key === 'Tab') {
-          const activeModal = isConfirmOpen ? confirmModal
-            : (isEditOpen ? editModal
-            : (isRecOpen ? recModal
-            : (isAssetOpen ? assetModal
-            : (isHoldingOpen ? holdingModal
-            : (isFxOpen ? fxModal
-            : (isInvOpen ? invModal : advisorModal))))));
           const focusable = getFocusable(activeModal);
           if (focusable.length === 0) {
             e.preventDefault();
@@ -5887,32 +5908,9 @@
 
       // 2. Focus redirection: ensure focus never escapes to background controls
       document.addEventListener('focusin', (e) => {
-        const confirmModal = document.getElementById('confirm-dialog');
-        const editModal = document.getElementById('edit-tx-modal');
-        const recModal = document.getElementById('modal-recurring');
-        const assetModal = document.getElementById('modal-asset');
-        const holdingModal = document.getElementById('modal-holding');
-        const fxModal = document.getElementById('modal-fx');
-        const invModal = document.getElementById('modal-investment-ticker');
-        const advisorModal = document.getElementById('modal-advisor-insights');
-
-        const isConfirmOpen = isModalOpen(confirmModal);
-        const isEditOpen = isModalOpen(editModal);
-        const isRecOpen = isModalOpen(recModal);
-        const isAssetOpen = isModalOpen(assetModal);
-        const isHoldingOpen = isModalOpen(holdingModal);
-        const isFxOpen = isModalOpen(fxModal);
-        const isInvOpen = isModalOpen(invModal);
-        const isAdvisorOpen = isModalOpen(advisorModal);
-
-        if (!isConfirmOpen && !isEditOpen && !isRecOpen && !isAssetOpen && !isHoldingOpen && !isFxOpen && !isInvOpen && !isAdvisorOpen) return;
-        const activeModal = isConfirmOpen ? confirmModal
-          : (isEditOpen ? editModal
-          : (isRecOpen ? recModal
-          : (isAssetOpen ? assetModal
-          : (isHoldingOpen ? holdingModal
-          : (isFxOpen ? fxModal
-          : (isInvOpen ? invModal : advisorModal))))));
+        const activeEntry = getActiveModalEntry();
+        if (!activeEntry) return;
+        const activeModal = activeEntry.el;
 
         if (!activeModal.contains(e.target)) {
           const focusable = getFocusable(activeModal);
@@ -5931,6 +5929,29 @@
       const btnImport = document.getElementById('btn-import-json');
       const importInput = document.getElementById('import-file-input');
       const btnReset = document.getElementById('btn-reset-defaults');
+
+      const syncUiAfterFullStateReplace = () => {
+        this.advisorReport = null;
+        this.projView.contributionOverride = null;
+        this.projView.returnRate = 0.07;
+        this._rebalanceCustomMonthly = null;
+        this._rebalanceLumpSum = 0;
+
+        const taxCode = this.state?.settings?.taxResidence || 'GLOBAL';
+        this.syncCountryCombobox('tax-residence-select', 'tax-residence-search', taxCode);
+        this.syncCountryCombobox('frw-tax-residence', 'frw-tax-residence-search', taxCode);
+        this.applyTheme(this.state?.settings?.theme || 'dark');
+        this.populateCategoryDropdowns();
+        this.renderCurrencyPills();
+        this.renderFxIndicator();
+        this.renderDashboardMetrics();
+        this.renderTable();
+        if (this._activeTab === 'advisor') {
+          this.renderInvestmentAdvisorTab();
+        } else {
+          this._dirtyAdvisor = true;
+        }
+      };
 
       if (btnExport) {
         btnExport.addEventListener('click', () => {
@@ -5958,10 +5979,7 @@
                 this.state = global.PFD.Storage.loadState();
                 global.PFD.state = this.state;
                 this.showToast('Application state restored successfully from backup.', 'success');
-                this.populateCategoryDropdowns();
-                this.renderCurrencyPills();
-                this.renderDashboardMetrics();
-                this.renderTable();
+                syncUiAfterFullStateReplace();
               }
             } catch (err) {
               this.showToast(`Import failed: ${err.message}`, 'danger');
@@ -5985,10 +6003,7 @@
                 this.txView.selectedIds.clear();
                 this.resetFilters();
                 this.showToast('Factory state restored.', 'success');
-                this.populateCategoryDropdowns();
-                this.renderCurrencyPills();
-                this.renderDashboardMetrics();
-                this.renderTable();
+                syncUiAfterFullStateReplace();
               }
             },
             btnReset
@@ -6075,6 +6090,9 @@
 
       const Models = global.PFD.Models;
       const fmt = (val, opts) => Models ? Models.formatCurrency(val, activeCurr, opts) : `${val} ${activeCurr}`;
+      const modalCountryCtx = (global.PFD.Advisor && typeof global.PFD.Advisor.detectCountryContext === 'function')
+        ? global.PFD.Advisor.detectCountryContext(this.state)
+        : { countryCode: 'GLOBAL', countryLabel: 'International', isCzech: false, taxRegimeLabel: 'Tax-aware ETF optimization' };
       const countryCtx = (global.PFD.Advisor && typeof global.PFD.Advisor.detectCountryContext === 'function')
         ? global.PFD.Advisor.detectCountryContext(this.state)
         : { countryCode: 'GLOBAL', countryLabel: 'International', isCzech: false, taxRegimeLabel: 'Tax-aware ETF optimization' };
@@ -6112,11 +6130,6 @@
       if (elMo) elMo.textContent = moStr;
       const elCardMo = document.getElementById('advisor-card-monthly-val');
       if (elCardMo) elCardMo.textContent = fmt(totalMo);
-
-      const elAnnSub = document.getElementById('advisor-card-annual-sub');
-      if (elAnnSub) {
-        elAnnSub.textContent = `Across ${savingsRecs.length} cost, fee & tax savings models`;
-      }
 
       // Populate dynamic hover breakdown tooltip for Total Identified Annual Savings
       const tooltipEl = document.getElementById('advisor-savings-breakdown-tooltip');
@@ -6201,9 +6214,9 @@
             <div class="advisor-radar-row">
               <div class="advisor-radar-info">
                 <span class="advisor-tag ${spike.severity === 'critical' ? 'tag-danger' : 'tag-warning'}">Spike</span>
-                <strong class="advisor-radar-target">${escapeHtml(spike.category)}: +${excessStr} excess</strong>
+                <strong class="advisor-radar-target">${escapeHtml(spike.category)}: +${escapeHtml(excessStr)} excess</strong>
               </div>
-              <span class="advisor-radar-meta text-muted">${ratioStr}</span>
+              <span class="advisor-radar-meta text-muted">${escapeHtml(ratioStr)}</span>
             </div>
           `);
         });
@@ -6218,9 +6231,9 @@
             <div class="advisor-radar-row">
               <div class="advisor-radar-info">
                 <span class="advisor-tag ${tagClass}">${escapeHtml(mc.merchant)}</span>
-                <strong class="advisor-radar-target">${escapeHtml(mc.category)} ${shareStr} concentration</strong>
+                <strong class="advisor-radar-target">${escapeHtml(mc.category)} ${escapeHtml(shareStr)} concentration</strong>
               </div>
-              <span class="advisor-radar-meta text-muted">${fmt(mc.totalSpend)}</span>
+              <span class="advisor-radar-meta text-muted">${escapeHtml(fmt(mc.totalSpend))}</span>
             </div>
           `);
         });
@@ -6260,7 +6273,7 @@
                 <span class="advisor-action-title" title="${escapeHtml(rec.title)}">${escapeHtml(rec.title)}</span>
               </div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
-                <span class="advisor-action-benefit ${benefitClass} tabular-nums">+${fmt(rec.annualSavings)} ${benefitSuffix}</span>
+                <span class="advisor-action-benefit ${benefitClass} tabular-nums">+${escapeHtml(fmt(rec.annualSavings))} ${benefitSuffix}</span>
                 <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(recId)}" data-target-type="spending" data-target-key="${escapeHtml(targetCat)}" data-rec-title="${escapeHtml(rec.title)}" data-annual-savings="${Number(rec.annualSavingsCZK) || 0}" title="Mark suggestion as Done">
                   &#10003; Done
                 </button>
@@ -6320,7 +6333,7 @@
                 </span>
               </div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
-                <span class="advisor-action-benefit text-success tabular-nums">+${fmt(alt.annualSavings)} / yr (-${alt.savingsPct}%)</span>
+                <span class="advisor-action-benefit text-success tabular-nums">+${escapeHtml(fmt(alt.annualSavings))} / yr (-${Number(alt.savingsPct) || 0}%)</span>
                 <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(alt.id)}" data-target-type="recurring_alternative" data-target-key="${escapeHtml(alt.recurringId)}" data-rec-title="${escapeHtml(alt.itemName)} (${escapeHtml(alt.alternativeProvider)})" data-annual-savings="${Number(alt.annualSavingsCZK) || 0}" title="Mark alternative switch as Done">
                   &#10003; Done
                 </button>
@@ -6395,6 +6408,9 @@
 
       const Models = global.PFD.Models;
       const fmt = (val, opts) => Models ? Models.formatCurrency(val, activeCurr, opts) : `${val} ${activeCurr}`;
+      const modalCountryCtx = (global.PFD.Advisor && typeof global.PFD.Advisor.detectCountryContext === 'function')
+        ? global.PFD.Advisor.detectCountryContext(this.state)
+        : { countryCode: 'GLOBAL', countryLabel: 'International', isCzech: false, taxRegimeLabel: 'Tax-aware ETF optimization' };
 
       // Header Badges
       const currBadge = document.getElementById('advisor-modal-currency-badge');
@@ -6447,7 +6463,7 @@
                     <span class="advisor-spike-cat">${escapeHtml(spike.category)}</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 0.4rem;">
-                    <span class="advisor-spike-excess tabular-nums">+${excessStr}</span>
+                    <span class="advisor-spike-excess tabular-nums">+${escapeHtml(excessStr)}</span>
                     <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(spikeId)}" data-target-type="spike" data-target-key="${escapeHtml(spike.category)}" data-rec-title="Category Spike: ${escapeHtml(spike.category)}" title="Mark as Done / Addressed">
                       &#10003; Done
                     </button>
@@ -6485,7 +6501,7 @@
                     <span class="advisor-merchant-name">${escapeHtml(mc.category)}</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 0.4rem;">
-                    <span class="advisor-merchant-share tabular-nums">${shareStr} (${totalStr})</span>
+                    <span class="advisor-merchant-share tabular-nums">${escapeHtml(shareStr)} (${escapeHtml(totalStr)})</span>
                     <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(merchId)}" data-target-type="merchant" data-target-key="${escapeHtml(mc.merchant)}" data-rec-title="Merchant Concentration: ${escapeHtml(mc.merchant)}" title="Mark as Done / Addressed">
                       &#10003; Done
                     </button>
@@ -6539,7 +6555,7 @@
                     <span class="advisor-rec-title">${escapeHtml(rec.title)}</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <span class="advisor-rec-benefit tabular-nums">${benefitStr}</span>
+                    <span class="advisor-rec-benefit tabular-nums">${escapeHtml(benefitStr)}</span>
                     <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(recId)}" data-target-type="spending" data-target-key="${escapeHtml(targetCat)}" data-rec-title="${escapeHtml(rec.title)}" data-annual-savings="${Number(rec.annualSavingsCZK) || 0}" title="Mark suggestion as Done">
                       &#10003; Done
                     </button>
@@ -6603,12 +6619,12 @@
               <div class="advisor-etf-compare-card" data-rec-card-id="${escapeHtml(etfId)}">
                 <div class="advisor-etf-compare-header">
                   <div class="advisor-etf-pair">
-                    <span class="current-symbol">${escapeHtml(curSym)} (${curTer})</span>
+                    <span class="current-symbol">${escapeHtml(curSym)} (${escapeHtml(curTer)})</span>
                     <span style="color: var(--text-muted);">&rarr;</span>
-                    <span class="rec-symbol">${escapeHtml(recSym)} (${recTer})</span>
+                    <span class="rec-symbol">${escapeHtml(recSym)} (${escapeHtml(recTer)})</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 0.45rem;">
-                    <strong class="text-success tabular-nums">+${annFmt} / yr</strong>
+                    <strong class="text-success tabular-nums">+${escapeHtml(annFmt)} / yr</strong>
                     <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(etfId)}" data-target-type="etf" data-target-key="${escapeHtml(curSym)}" data-rec-title="Switch ${escapeHtml(curSym)} to ${escapeHtml(recSym)}" data-annual-savings="${Number(annSavings) || 0}" title="Mark ETF transition as Done">
                       &#10003; Done
                     </button>
@@ -6618,7 +6634,7 @@
                   </div>
                 </div>
                 <div class="text-secondary" style="font-size: 0.77rem; line-height: 1.4;">
-                  Long-term compounding advantage: <strong>+${d10yFmt}</strong> at 10y &bull; <strong>+${d20yFmt}</strong> at 20y.
+                  Long-term compounding advantage: <strong>+${escapeHtml(d10yFmt)}</strong> at 10y &bull; <strong>+${escapeHtml(d20yFmt)}</strong> at 20y.
                 </div>
                 <div style="font-size: 0.75rem; color: var(--text-muted); border-top: 1px dashed var(--border-color); padding-top: 0.35rem;">
                   <strong class="text-primary">${escapeHtml(stratTitle)}:</strong> ${escapeHtml(stratGuidance)}
@@ -6657,7 +6673,7 @@
                     <span class="advisor-rec-title">${escapeHtml(alt.itemName)} &rarr; ${escapeHtml(alt.alternativeProvider)}</span>
                   </div>
                   <div style="display: flex; align-items: center; gap: 0.5rem;">
-                    <span class="advisor-rec-benefit tabular-nums">+${saveAnnStr} / yr (+${saveMoStr} / mo)</span>
+                    <span class="advisor-rec-benefit tabular-nums">+${escapeHtml(saveAnnStr)} / yr (+${escapeHtml(saveMoStr)} / mo)</span>
                     <button type="button" class="btn btn-xs btn-primary btn-advisor-done" data-done-id="${escapeHtml(alt.id)}" data-target-type="recurring_alternative" data-target-key="${escapeHtml(alt.recurringId)}" data-rec-title="${escapeHtml(alt.itemName)} (${escapeHtml(alt.alternativeProvider)})" data-annual-savings="${Number(alt.annualSavingsCZK) || 0}" title="Mark alternative switch as Done">
                       &#10003; Done
                     </button>
@@ -6667,8 +6683,8 @@
                   </div>
                 </div>
                 <div class="advisor-rec-desc" style="margin-bottom: 0.35rem;">
-                  <strong>Current:</strong> ${escapeHtml(alt.currentProvider)} (${curMoStr}/mo) &bull;
-                  <strong>Alternative:</strong> ${escapeHtml(alt.alternativeProvider)} (${altMoStr}/mo, <strong>-${alt.savingsPct}%</strong>) &bull;
+                  <strong>Current:</strong> ${escapeHtml(alt.currentProvider)} (${escapeHtml(curMoStr)}/mo) &bull;
+                  <strong>Alternative:</strong> ${escapeHtml(alt.alternativeProvider)} (${escapeHtml(altMoStr)}/mo, <strong>-${Number(alt.savingsPct) || 0}%</strong>) &bull;
                   <strong>Effort:</strong> ${escapeHtml(alt.switchingEffort)}
                 </div>
                 <div class="advisor-rec-desc text-muted">${escapeHtml(alt.rationale)}</div>
@@ -6863,6 +6879,7 @@
       if (applyBudgetBtn) {
         applyBudgetBtn.addEventListener('click', () => {
           this.closeAdvisorModal();
+          this.switchTab('main');
           const target = document.getElementById('card-recurring-budget');
           if (target && typeof target.scrollIntoView === 'function') {
             target.scrollIntoView({ behavior: 'smooth' });
@@ -6923,7 +6940,7 @@
         if (rejectToggleBtn) {
           const recId = rejectToggleBtn.getAttribute('data-reject-id');
           const parentCard = rejectToggleBtn.closest('[data-rec-card-id]');
-          const drawer = parentCard ? parentCard.querySelector(`.advisor-feedback-drawer[data-drawer-for="${recId}"]`) : null;
+          const drawer = parentCard ? parentCard.querySelector(`.advisor-feedback-drawer[data-drawer-for="${escapeCssAttr(recId)}"]`) : null;
           if (drawer) {
             drawer.classList.toggle('hidden');
           }
@@ -7401,7 +7418,7 @@
         if (renderOpts.preserveFocusBucket) {
           // Update only the current/drift readout labels without replacing focused input DOM nodes
           report.buckets.forEach(b => {
-            const driftSpan = slidersContainer.querySelector(`[data-slider-drift="${b.id}"]`);
+            const driftSpan = slidersContainer.querySelector(`[data-slider-drift="${escapeCssAttr(b.id)}"]`);
             if (driftSpan) {
               const sign = b.driftPct > 0 ? '+' : '';
               driftSpan.textContent = `Now ${b.currentPct.toFixed(1)}% (${sign}${b.driftPct.toFixed(1)}%)`;

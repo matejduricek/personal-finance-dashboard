@@ -865,11 +865,33 @@
   }
 
   const DEFAULT_EXCHANGE_RATES = {
+    CZK: 1.0,
     EUR: 25.0,
     USD: 23.0,
     GBP: 29.5,
     GBp: 0.295,
-    CZK: 1.0
+    CHF: 26.15,
+    PLN: 5.72,
+    HUF: 0.0615,
+    SEK: 2.14,
+    NOK: 2.08,
+    DKK: 3.26,
+    RON: 4.89,
+    CAD: 15.82,
+    AUD: 14.35,
+    NZD: 13.10,
+    JPY: 0.145,
+    CNY: 3.01,
+    HKD: 2.78,
+    SGD: 16.40,
+    KRW: 0.0158,
+    INR: 0.258,
+    BRL: 3.85,
+    MXN: 1.12,
+    ZAR: 1.21,
+    TRY: 0.62,
+    ILS: 5.95,
+    AED: 5.89
   };
 
   /**
@@ -1078,14 +1100,14 @@
     const baselineMonths = candidateMonths.slice(Math.max(0, candidateMonths.length - windowMonths));
     const K = baselineMonths.length;
 
-    const categories = {};
+    const categories = Object.create(null);
     const targetCategories = (opts.categories && Array.isArray(opts.categories))
       ? opts.categories
       : Array.from(allCategoriesSet).sort();
 
     for (const cat of targetCategories) {
-      const monthlySpends = {};
-      const monthlyTxCounts = {};
+      const monthlySpends = Object.create(null);
+      const monthlyTxCounts = Object.create(null);
       let totalSpend = 0;
       let totalTxCount = 0;
       const monthlyValues = [];
@@ -1219,7 +1241,9 @@
 
     for (const cat of targetCategories) {
       const currentSpend = catSpend[cat] || 0;
-      const bInfo = (baselines && baselines.categories && baselines.categories[cat]) ? baselines.categories[cat] : null;
+      const bInfo = (baselines && baselines.categories && Object.prototype.hasOwnProperty.call(baselines.categories, cat))
+        ? baselines.categories[cat]
+        : null;
       const baselineMean = bInfo ? bInfo.mean : 0;
       const baselineStdDev = bInfo ? bInfo.stdDev : 0;
 
@@ -1248,7 +1272,10 @@
 
         const topTransactions = (catTxs[cat] || [])
           .slice()
-          .sort((a, b) => Math.abs(Number(b.amount) || 0) - Math.abs(Number(a.amount) || 0))
+          .sort((a, b) =>
+            _convertToCurrency(b.amount, b.currency || 'CZK', currency, rates) -
+            _convertToCurrency(a.amount, a.currency || 'CZK', currency, rates)
+          )
           .slice(0, 3)
           .map(tx => ({
             id: tx.id,
@@ -1273,7 +1300,7 @@
           baselineMean: _round2(baselineMean),
           baselineStdDev: _round2(baselineStdDev),
           excessAmount: _round2(actualExcess),
-          excessAmountCZK: _round2(_convertToCurrency(actualExcess, currency, 'CZK', rates)),
+          excessAmountCZK: _round2(_convertSignedCurrency(actualExcess, currency, 'CZK', rates)),
           ratio: actualRatio === Infinity ? Infinity : _round2(actualRatio),
           severity,
           isPartialMonth,
@@ -1281,7 +1308,7 @@
           daysInMonth,
           projectedSpend: _round2(projectedSpend),
           projectedExcess: _round2(projectedExcess),
-          projectedExcessCZK: _round2(_convertToCurrency(projectedExcess, currency, 'CZK', rates)),
+          projectedExcessCZK: _round2(_convertSignedCurrency(projectedExcess, currency, 'CZK', rates)),
           projectedRatio: projectedRatio === Infinity ? Infinity : _round2(projectedRatio),
           isProjectedSpike: isProjected,
           txCount: (catTxs[cat] || []).length,
@@ -1346,9 +1373,9 @@
       : defaultExcludedCategories;
     const structuralCategoryRegex = /\b(housing|rent|mortgage|deposit|deposits|utilities|telecom|internet|insurance|tax|taxes|fee|fees|loan|loans|debt|interest|salary|income|transfer|transfers|investment|investments|pension|retirement|healthcare|medical|education|childcare|tuition|subscription|subscriptions|transit|transportation)\b/i;
 
-    const categorySpend = {};
-    const merchantCategorySpend = {};
-    const merchantTxs = {};
+    const categorySpend = Object.create(null);
+    const merchantCategorySpend = Object.create(null);
+    const merchantTxs = Object.create(null);
 
     for (const tx of txList) {
       if (!tx || typeof tx !== 'object' || tx.isDeleted || tx.isInternal) continue;
@@ -1373,7 +1400,7 @@
       const merchant = normalizeMerchant(tx);
 
       categorySpend[cat] = (categorySpend[cat] || 0) + amt;
-      merchantCategorySpend[cat] = merchantCategorySpend[cat] || {};
+      merchantCategorySpend[cat] = merchantCategorySpend[cat] || Object.create(null);
       merchantCategorySpend[cat][merchant] = (merchantCategorySpend[cat][merchant] || 0) + amt;
 
       const key = `${cat}:::${merchant}`;
@@ -1560,6 +1587,9 @@
       const amt = Number(tx.amount);
       if (!(amt < 0)) return false;
       if (tx.category === 'Internal Transfer') return false;
+      if (options.excludeCurrentMonth && options.referenceMonth && typeof tx.date === 'string' && tx.date.slice(0, 7) === options.referenceMonth) {
+        return false;
+      }
       const cat = String(tx.category || '').toLowerCase();
       const hay = `${tx.description || ''} ${tx.merchant || ''}`.toLowerCase();
       return cat === 'food delivery' ||
@@ -1678,7 +1708,7 @@
     if (pausedSubs.length > 0) {
       for (let i = 0; i < txList.length; i++) {
         const t = txList[i];
-        if (!t || typeof t !== 'object' || Number(t.amount) >= 0 || t.isInternal) continue;
+        if (!t || typeof t !== 'object' || t.isDeleted || Number(t.amount) >= 0 || t.isInternal) continue;
         const text = `${t.description || ''} ${t.merchant || ''}`.toLowerCase();
         const tDate = t.date || '';
         for (let j = 0; j < pausedSubs.length; j++) {
@@ -1695,9 +1725,11 @@
     const refMs = new Date(`${refDate}T12:00:00Z`).getTime();
     const activeLeaks = [];
     const dormantCancelled = [];
+    const cadenceMonthlyDivisor = { monthly: 1, quarterly: 3, 'bi-annually': 6, annually: 12 };
 
     for (let j = 0; j < pausedSubs.length; j++) {
       const { item, cadence, windowDays, latestTx } = pausedSubs[j];
+      const monthDiv = cadenceMonthlyDivisor[cadence] || 1;
       let daysElapsed = null;
       if (latestTx && latestTx.date && !isNaN(refMs)) {
         const txMs = new Date(`${latestTx.date}T12:00:00Z`).getTime();
@@ -1708,7 +1740,8 @@
 
       const withinWindow = daysElapsed !== null && daysElapsed >= 0 && daysElapsed <= windowDays;
       if (withinWindow && latestTx) {
-        const leakAmount = _round2(_convertToCurrency(latestTx.amount, latestTx.currency || 'CZK', 'CZK', rates));
+        const rawChargeCZK = _convertToCurrency(latestTx.amount, latestTx.currency || 'CZK', 'CZK', rates);
+        const leakAmount = _round2(rawChargeCZK / monthDiv);
         activeLeaks.push({
           id: item.id,
           name: item.name,
@@ -1720,9 +1753,9 @@
       } else {
         let priorMonthly = 0;
         if (latestTx) {
-          priorMonthly = _round2(_convertToCurrency(latestTx.amount, latestTx.currency || 'CZK', 'CZK', rates));
+          priorMonthly = _round2(_convertToCurrency(latestTx.amount, latestTx.currency || 'CZK', 'CZK', rates) / monthDiv);
         } else if (item.amount > 0) {
-          priorMonthly = _round2(_convertToCurrency(item.amount, item.currency || 'CZK', 'CZK', rates));
+          priorMonthly = _round2(_convertToCurrency(item.amount, item.currency || 'CZK', 'CZK', rates) / monthDiv);
         }
         dormantCancelled.push({
           id: item.id,
@@ -2452,7 +2485,8 @@
       }
 
       const rawAmt = Math.abs(Number(tx.amount) || 0);
-      const txCurr = String(tx.currency || 'CZK').trim().toUpperCase();
+      const rawTxCurr = String(tx.currency || 'CZK').trim();
+      const txCurr = rawTxCurr === 'GBp' ? 'GBp' : rawTxCurr.toUpperCase();
 
       const amountTarget = _round2(_convertToCurrency(rawAmt, txCurr, targetCurrency, rates));
       const amountCZK = _round2(_convertToCurrency(rawAmt, txCurr, 'CZK', rates));
@@ -2558,9 +2592,9 @@
         if (t.sharesAcquired != null) {
           unrealizedGainQuote = _round2(t.sharesAcquired * (currentMarketPrice - t.purchasePrice));
           if (quoteCurr === 'GBp') {
-            unrealizedGainTarget = _round2(_convertToCurrency(unrealizedGainQuote / 100, 'GBP', targetCurrency, rates));
+            unrealizedGainTarget = _round2(_convertSignedCurrency(unrealizedGainQuote / 100, 'GBP', targetCurrency, rates));
           } else {
-            unrealizedGainTarget = _round2(_convertToCurrency(unrealizedGainQuote, quoteCurr, targetCurrency, rates));
+            unrealizedGainTarget = _round2(_convertSignedCurrency(unrealizedGainQuote, quoteCurr, targetCurrency, rates));
           }
         }
         if (marketDelta > 0.001) {
@@ -2674,9 +2708,9 @@
         if (te.totalSharesAcquired > 0) {
           const uq = (te.currentMarketPrice - te.weightedAverageCostBasis) * te.totalSharesAcquired;
           if (te.quoteCurrency === 'GBp') {
-            te.unrealizedGainTarget = _round2(_convertToCurrency(uq / 100, 'GBP', targetCurrency, rates));
+            te.unrealizedGainTarget = _round2(_convertSignedCurrency(uq / 100, 'GBP', targetCurrency, rates));
           } else {
-            te.unrealizedGainTarget = _round2(_convertToCurrency(uq, te.quoteCurrency, targetCurrency, rates));
+            te.unrealizedGainTarget = _round2(_convertSignedCurrency(uq, te.quoteCurrency, targetCurrency, rates));
           }
         }
       }
@@ -2863,14 +2897,16 @@
 
     function _resolveHoldingValue(h, symbol) {
       if (typeof h.marketValue === 'number' && h.marketValue > 0) {
-        const hCurr = String(h.currency || 'CZK').trim().toUpperCase();
+        const rawCurr = String(h.currency || 'CZK').trim();
+        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
         return {
           target: _round2(_convertToCurrency(h.marketValue, hCurr, targetCurrency, rates)),
           czk: _round2(_convertToCurrency(h.marketValue, hCurr, 'CZK', rates))
         };
       }
       if (typeof h.value === 'number' && h.value > 0) {
-        const hCurr = String(h.currency || 'CZK').trim().toUpperCase();
+        const rawCurr = String(h.currency || 'CZK').trim();
+        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
         return {
           target: _round2(_convertToCurrency(h.value, hCurr, targetCurrency, rates)),
           czk: _round2(_convertToCurrency(h.value, hCurr, 'CZK', rates))
@@ -2878,16 +2914,15 @@
       }
       if (typeof h.shares === 'number' && h.shares > 0) {
         const p = Number(h.lastPrice ?? h.avgPrice ?? 0);
-        const hCurr = String(h.currency || 'EUR').trim().toUpperCase();
-        let totalVal = 0;
-        if (hCurr === 'GBP' && p > 50) {
-          totalVal = (h.shares * p) / 100;
-        } else {
-          totalVal = h.shares * p;
-        }
+        const rawCurr = String(h.currency || 'EUR').trim();
+        const hCurr = rawCurr === 'GBp' ? 'GBp' : rawCurr.toUpperCase();
+        const rawPCurr = String(h.priceCurrency || rawCurr || 'EUR').trim();
+        const pCurr = rawPCurr === 'GBp' ? 'GBp' : rawPCurr.toUpperCase();
+        const totalVal = pCurr === 'GBp' ? (h.shares * p) / 100 : h.shares * p;
+        const valCurr = pCurr === 'GBp' ? 'GBP' : hCurr;
         return {
-          target: _round2(_convertToCurrency(totalVal, hCurr, targetCurrency, rates)),
-          czk: _round2(_convertToCurrency(totalVal, hCurr, 'CZK', rates))
+          target: _round2(_convertToCurrency(totalVal, valCurr, targetCurrency, rates)),
+          czk: _round2(_convertToCurrency(totalVal, valCurr, 'CZK', rates))
         };
       }
       return { target: 0, czk: 0 };
@@ -3461,7 +3496,7 @@
   function recomputeLearnedPreferences(fb) {
     const clean = _resolveFeedback(fb);
     const suppressedCategories = new Set();
-    const categoryToleranceMultipliers = {};
+    const categoryToleranceMultipliers = Object.create(null);
     const whitelistedMerchants = new Set();
     const preferredTickers = new Set();
     const acceptedProviders = new Set();
@@ -3745,6 +3780,12 @@
       const suppressedCatsSet = new Set(fb.learnedPreferences.suppressedCategories || []);
       const whitelistedUpper = (fb.learnedPreferences.whitelistedMerchants || []).map(w => String(w).toUpperCase());
 
+      const suppressedCatsUpper = new Set(Array.from(suppressedCatsSet).map(c => String(c).toUpperCase()));
+      const foodDeliveryBrands = ['FOOD DELIVERY', 'UBER EATS', 'DOORDASH', 'DELIVEROO', 'GRUBHUB', 'JUST EAT', 'WOLT', 'BOLT FOOD', 'FOODORA'];
+      const isFoodDeliveryWhitelisted = suppressedCatsUpper.has('FOOD DELIVERY') ||
+        whitelistedUpper.some(w => foodDeliveryBrands.some(brand => w.includes(brand) || brand.includes(w)));
+
+      const preFilterSpikeCount = (spendingReport.spikes || []).length;
       spendingReport.spikes = (spendingReport.spikes || []).filter(sp => {
         const spikeId = `spike_${sp.category}`;
         if (rejectedSet.has(spikeId) || completedSet.has(spikeId)) return false;
@@ -3765,9 +3806,30 @@
         return true;
       });
 
-      spendingReport.quantifiedSavings = (spendingReport.quantifiedSavings || []).filter(rec => {
+      const spikesChanged = spendingReport.spikes.length !== preFilterSpikeCount;
+      spendingReport.quantifiedSavings = (spendingReport.quantifiedSavings || []).map(rec => {
+        if (rec.id === 'rec_spike_trimming' && spikesChanged) {
+          if (spendingReport.spikes.length === 0) return null;
+          const recomputed = _computeSpikeTrimmingSavings(safeState.transactions || [], Object.assign({}, enrichedOpts, { spikes: spendingReport.spikes }));
+          if (!recomputed || recomputed.annualSavingsCZK <= 0) return null;
+          const annVal = currency === 'CZK' ? recomputed.annualSavingsCZK : _round2(_convertToCurrency(recomputed.annualSavingsCZK, 'CZK', currency, rates));
+          const moVal = currency === 'CZK' ? recomputed.monthlySavingsCZK : _round2(_convertToCurrency(recomputed.monthlySavingsCZK, 'CZK', currency, rates));
+          const fmtImpact = currency === 'CZK'
+            ? `Save ${Math.round(moVal).toLocaleString('en-US').replace(/,/g, ' ')} CZK/mo (${Math.round(annVal).toLocaleString('en-US').replace(/,/g, ' ')} CZK/yr)`
+            : `Save ${Math.round(moVal).toLocaleString('en-US')} ${currency}/mo (${Math.round(annVal).toLocaleString('en-US')} ${currency}/yr)`;
+          return Object.assign({}, recomputed, {
+            benefitType: 'savings',
+            currency,
+            annualSavings: annVal,
+            monthlySavings: moVal,
+            impactFormatted: fmtImpact
+          });
+        }
+        return rec;
+      }).filter(rec => {
+        if (!rec) return false;
         if (rejectedSet.has(rec.id) || completedSet.has(rec.id)) return false;
-        if ((rec.id === 'model_3_convenience_delivery' || rec.id === 'rec_food_delivery_capping') && whitelistedUpper.length > 0) {
+        if ((rec.id === 'model_3_convenience_delivery' || rec.id === 'rec_food_delivery_capping') && isFoodDeliveryWhitelisted) {
           return false;
         }
         if ((rec.id === 'model_6_discretionary_trim' || rec.id === 'rec_spike_trimming') && rec.targetCategory && suppressedCatsSet.has(rec.targetCategory)) {
@@ -4211,6 +4273,7 @@
     const liquidList = Array.isArray(assets.liquid) ? assets.liquid : [];
     for (const item of liquidList) {
       if (!item || typeof item !== 'object') continue;
+      if (item.isVirtual || (item.id && String(item.id).startsWith('ibkr_'))) continue;
       let valCZK = toCZK(Number(item.value) || 0, item.currency || 'CZK');
       if (item.isRsu && Number(item.shares) > 0 && Number(item.lastPrice) > 0) {
         const pCurr = String(item.priceCurrency || item.holdingCurrency || 'USD').trim();
@@ -4259,14 +4322,20 @@
         let mvBase = 0;
         const baseCurr = String(h.currency || 'EUR').trim();
         const priceCurr = String(h.priceCurrency || baseCurr).trim();
+        let valCurr = baseCurr;
         if (h.marketValue !== undefined && h.marketValue !== null && Number.isFinite(Number(h.marketValue))) {
           mvBase = Number(h.marketValue);
         } else {
           const shares = Number(h.shares || h.position || 0);
           const price = Number(h.lastPrice || 0);
-          mvBase = priceCurr === 'GBp' ? shares * (price / 100.0) : shares * price;
+          if (priceCurr === 'GBp') {
+            mvBase = shares * (price / 100.0);
+            valCurr = 'GBP';
+          } else {
+            mvBase = shares * price;
+          }
         }
-        const valCZK = toCZK(mvBase, baseCurr);
+        const valCZK = toCZK(mvBase, valCurr);
         if (valCZK <= 0) continue;
         const cls = _classifyIBKRHolding(h, grp.label);
         const sym = String(h.symbol || '').trim().toUpperCase();
@@ -4292,7 +4361,13 @@
     const nonLiquidList = Array.isArray(assets.nonLiquid) ? assets.nonLiquid : [];
     for (const item of nonLiquidList) {
       if (!item || typeof item !== 'object') continue;
-      const valCZK = toCZK(Number(item.value) || 0, item.currency || 'CZK');
+      let valCZK = toCZK(Number(item.value) || 0, item.currency || 'CZK');
+      if (Number(item.shares) > 0 && Number(item.lastPrice) > 0) {
+        const pCurr = String(item.priceCurrency || item.holdingCurrency || item.currency || 'USD').trim();
+        const bCurr = String(item.holdingCurrency || (pCurr === 'GBp' ? 'GBP' : pCurr)).trim();
+        const mvNative = pCurr === 'GBp' ? Number(item.shares) * (Number(item.lastPrice) / 100.0) : Number(item.shares) * Number(item.lastPrice);
+        valCZK = toCZK(mvNative, bCurr);
+      }
       if (valCZK <= 0) continue;
       const cls = _classifyAssetItem(item, 'nonLiquid');
       const isUnvested = cls.liquidity === 'unvested';
@@ -4336,15 +4411,15 @@
       });
     }
 
-    // 4. Real Estate Net Equity
+    // 4. Real Estate Net Equity (supports negative equity when mortgageLeft > marketValue)
     const realEstateList = Array.isArray(assets.realEstate) ? assets.realEstate : [];
     for (const item of realEstateList) {
       if (!item || typeof item !== 'object') continue;
       const netEquity = (item.marketValue !== undefined && item.mortgageLeft !== undefined)
-        ? Math.max(0, Number(item.marketValue) - Number(item.mortgageLeft))
+        ? Number(item.marketValue) - Number(item.mortgageLeft)
         : (Number(item.value) || 0);
       const valCZK = toCZK(netEquity, item.currency || 'EUR');
-      if (valCZK <= 0) continue;
+      if (valCZK === 0) continue;
 
       if (!includeRealEstate) {
         excludedPositions.push({
@@ -4503,8 +4578,9 @@
       if (!r || typeof r !== 'object' || r.active === false) continue;
       if (String(r.group || '').toLowerCase() === 'investment') {
         const amtCZK = toCZK(Number(r.amount) || 0, r.currency || 'CZK');
-        const cadence = String(r.cadence || 'monthly').toLowerCase();
-        if (cadence === 'annual' || cadence === 'yearly') activeMonthlyDCACZK += amtCZK / 12;
+        const cadence = String(r.cadence || 'monthly').toLowerCase().trim();
+        if (cadence === 'annually' || cadence === 'annual' || cadence === 'yearly') activeMonthlyDCACZK += amtCZK / 12;
+        else if (cadence === 'bi-annually' || cadence === 'semi-annually' || cadence === 'semiannually') activeMonthlyDCACZK += amtCZK / 6;
         else if (cadence === 'quarterly') activeMonthlyDCACZK += amtCZK / 3;
         else activeMonthlyDCACZK += amtCZK;
       }
@@ -4614,15 +4690,16 @@
     // Executive Rebalancing Suggestions Playbook
     const suggestions = [];
 
-    if (singleStockPct > (targetsMap.single_stock || 5) + driftThresholdPct) {
-      const excessCZK = Math.max(0, singleStockValueCZK - (totalPortfolioValueCZK * ((targetsMap.single_stock || 5) / 100)));
+    const singleStockTargetPct = typeof targetsMap.single_stock === 'number' ? targetsMap.single_stock : 5;
+    if (singleStockPct > singleStockTargetPct + driftThresholdPct) {
+      const excessCZK = Math.max(0, singleStockValueCZK - (totalPortfolioValueCZK * (singleStockTargetPct / 100)));
       suggestions.push({
         id: 'rebal_single_stock_risk',
         severity: singleStockPct >= 20 ? 'critical' : 'warning',
         category: 'Concentration Risk',
         title: `Diversify Single-Stock Concentration (${singleStockPct}% in Employer Equity)`,
         impactAmount: _round2(fromCZK(excessCZK)),
-        impactLabel: `${_formatAmount(fromCZK(excessCZK), currency)} above ${targetsMap.single_stock || 5}% cap`,
+        impactLabel: `${_formatAmount(fromCZK(excessCZK), currency)} above ${singleStockTargetPct}% cap`,
         description: `Your single-stock exposure is ${singleStockPct}% of your portfolio (${_formatAmount(singleStockValue, currency)}). A staged quarterly sell-down of vested RSUs into VWCE (Global) and VUAA (US S&P 500) dramatically lowers idiosyncratic risk without triggering large capital gains on recently vested tranches.`,
         actionTag: 'Staged Diversification'
       });
@@ -5058,6 +5135,12 @@
             taxRegimeLabel: match.regime
           };
         }
+        return {
+          countryCode: 'GLOBAL',
+          countryLabel: 'Other / International',
+          isCzech: false,
+          taxRegimeLabel: 'Global low-cost ETF & cash-flow tax deferral'
+        };
       }
 
       const activeCurr = String(settings.currency || 'CZK').toUpperCase();

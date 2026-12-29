@@ -135,6 +135,122 @@
   let _cachedState = null;
   let _stateRevision = 0;
 
+  const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function sanitizeObjectDeep(val, seen = new WeakSet()) {
+    if (!val || typeof val !== 'object') return val;
+    if (seen.has(val)) return val;
+    seen.add(val);
+    if (Array.isArray(val)) {
+      for (let i = 0; i < val.length; i++) {
+        val[i] = sanitizeObjectDeep(val[i], seen);
+      }
+      return val;
+    }
+    const clean = {};
+    for (const k of Object.keys(val)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      clean[k] = sanitizeObjectDeep(val[k], seen);
+    }
+    return clean;
+  }
+
+  function safeAssignOwn(target, source) {
+    if (!target || typeof target !== 'object' || !source || typeof source !== 'object') return target;
+    for (const k of Object.keys(source)) {
+      if (DANGEROUS_KEYS.has(k)) continue;
+      target[k] = source[k];
+    }
+    return target;
+  }
+
+  function parsePositiveRate(val) {
+    if (val === null || val === undefined || val === '' || typeof val === 'boolean') return null;
+    const num = Number(val);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
+
+  function extractExtraRates(source) {
+    const out = {};
+    if (!source || typeof source !== 'object') return out;
+    for (const k of Object.keys(source)) {
+      if (
+        DANGEROUS_KEYS.has(k) ||
+        k === 'lastUpdated' ||
+        k === 'source' ||
+        k === 'CZK' ||
+        k === 'CZK_EUR' ||
+        k === 'CZK_USD' ||
+        k === 'CZK_GBP' ||
+        k === 'EUR' ||
+        k === 'USD' ||
+        k === 'GBP' ||
+        k === 'GBp'
+      ) {
+        continue;
+      }
+      const num = parsePositiveRate(source[k]);
+      if (num !== null) {
+        out[k] = num;
+      }
+    }
+    return out;
+  }
+
+  function createDefaultLearnedPreferences() {
+    return {
+      suppressedCategories: [],
+      categoryToleranceMultipliers: {},
+      whitelistedMerchants: [],
+      preferredTickers: [],
+      acceptedProviders: []
+    };
+  }
+
+  function ensureAdvisorFeedbackShape(state) {
+    let changed = false;
+    if (!state.advisorFeedback || typeof state.advisorFeedback !== 'object' || Array.isArray(state.advisorFeedback)) {
+      state.advisorFeedback = {
+        rejectedIds: [],
+        completedIds: [],
+        entries: [],
+        learnedPreferences: createDefaultLearnedPreferences()
+      };
+      return true;
+    }
+    if (!Array.isArray(state.advisorFeedback.rejectedIds)) {
+      state.advisorFeedback.rejectedIds = [];
+      changed = true;
+    }
+    if (!Array.isArray(state.advisorFeedback.completedIds)) {
+      state.advisorFeedback.completedIds = [];
+      changed = true;
+    }
+    if (!Array.isArray(state.advisorFeedback.entries)) {
+      state.advisorFeedback.entries = [];
+      changed = true;
+    }
+    if (
+      !state.advisorFeedback.learnedPreferences ||
+      typeof state.advisorFeedback.learnedPreferences !== 'object' ||
+      Array.isArray(state.advisorFeedback.learnedPreferences)
+    ) {
+      state.advisorFeedback.learnedPreferences = createDefaultLearnedPreferences();
+      changed = true;
+    } else {
+      const lp = state.advisorFeedback.learnedPreferences;
+      if (!Array.isArray(lp.suppressedCategories)) { lp.suppressedCategories = []; changed = true; }
+      if (!lp.categoryToleranceMultipliers || typeof lp.categoryToleranceMultipliers !== 'object' || Array.isArray(lp.categoryToleranceMultipliers)) {
+        lp.categoryToleranceMultipliers = {};
+        changed = true;
+      }
+      if (!Array.isArray(lp.whitelistedMerchants)) { lp.whitelistedMerchants = []; changed = true; }
+      if (!Array.isArray(lp.preferredTickers)) { lp.preferredTickers = []; changed = true; }
+      if (!Array.isArray(lp.acceptedProviders)) { lp.acceptedProviders = []; changed = true; }
+    }
+    return changed;
+  }
+
   function deepClone(obj) {
     if (obj === undefined || obj === null) return obj;
     return JSON.parse(JSON.stringify(obj));
@@ -187,24 +303,25 @@
       let mutated = false;
       const initialVersion = Number(state.version) || 1;
 
-      // Ensure state.exchangeRates is initialized
-      if (!state.exchangeRates || typeof state.exchangeRates !== 'object') {
+      // Ensure state.exchangeRates is initialized (preserving all valid currencies from settings.rates)
+      if (!state.exchangeRates || typeof state.exchangeRates !== 'object' || Array.isArray(state.exchangeRates)) {
         const seedRates = (state.settings && state.settings.rates) || {};
-        const eur = Number(seedRates.EUR || seedRates.CZK_EUR || 25.0);
-        const usd = Number(seedRates.USD || seedRates.CZK_USD || 23.0);
-        const gbp = Number(seedRates.GBP || seedRates.CZK_GBP || 29.5);
-        state.exchangeRates = {
+        const eur = parsePositiveRate(seedRates.EUR) ?? parsePositiveRate(seedRates.CZK_EUR) ?? 25.0;
+        const usd = parsePositiveRate(seedRates.USD) ?? parsePositiveRate(seedRates.CZK_USD) ?? 23.0;
+        const gbp = parsePositiveRate(seedRates.GBP) ?? parsePositiveRate(seedRates.CZK_GBP) ?? 29.5;
+        const gbpPence = parsePositiveRate(seedRates.GBp) ?? Math.round((gbp / 100.0) * 10000) / 10000;
+        state.exchangeRates = Object.assign(extractExtraRates(seedRates), {
           EUR: eur,
           USD: usd,
           GBP: gbp,
-          GBp: Math.round((gbp / 100.0) * 10000) / 10000,
+          GBp: gbpPence,
           CZK: 1.0,
           CZK_EUR: eur,
           CZK_USD: usd,
           CZK_GBP: gbp,
           lastUpdated: new Date().toISOString().slice(0, 10),
           source: 'Default Baseline'
-        };
+        });
         mutated = true;
       } else {
         if (!state.exchangeRates.lastUpdated) {
@@ -217,11 +334,15 @@
         }
       }
 
-      // Ensure asset category arrays exist
+      // Ensure asset category arrays and brokerage container exist
       if (!Array.isArray(state.assets.liquid)) { state.assets.liquid = []; mutated = true; }
       if (!Array.isArray(state.assets.nonLiquid)) { state.assets.nonLiquid = []; mutated = true; }
       if (!Array.isArray(state.assets.deposits)) { state.assets.deposits = []; mutated = true; }
       if (!Array.isArray(state.assets.realEstate)) { state.assets.realEstate = []; mutated = true; }
+      if (!state.assets.ibkr || typeof state.assets.ibkr !== 'object' || Array.isArray(state.assets.ibkr)) {
+        state.assets.ibkr = { main: [] };
+        mutated = true;
+      }
 
       // Prune legacy empty IBKR placeholder accounts from previously saved state
       if (state.assets.portfolioMeta && typeof state.assets.portfolioMeta === 'object') {
@@ -278,7 +399,7 @@
 
       const parser = (global.PFD && global.PFD.Parser) || null;
       if (parser && parser.learnedRules) {
-        Object.assign(parser.learnedRules, state.categoryRules);
+        safeAssignOwn(parser.learnedRules, state.categoryRules);
       }
 
       // Migrate legacy 'Income' category to Salary, Transfers, Interest, Other
@@ -304,32 +425,8 @@
       }
 
       // Ensure advisorFeedback is initialized for recommendation completion, rejection & learning
-      if (!state.advisorFeedback || typeof state.advisorFeedback !== 'object') {
-        state.advisorFeedback = {
-          rejectedIds: [],
-          completedIds: [],
-          entries: [],
-          learnedPreferences: {
-            suppressedCategories: [],
-            categoryToleranceMultipliers: {},
-            whitelistedMerchants: [],
-            preferredTickers: [],
-            acceptedProviders: []
-          }
-        };
-      } else {
-        if (!Array.isArray(state.advisorFeedback.rejectedIds)) state.advisorFeedback.rejectedIds = [];
-        if (!Array.isArray(state.advisorFeedback.completedIds)) state.advisorFeedback.completedIds = [];
-        if (!Array.isArray(state.advisorFeedback.entries)) state.advisorFeedback.entries = [];
-        if (!state.advisorFeedback.learnedPreferences || typeof state.advisorFeedback.learnedPreferences !== 'object') {
-          state.advisorFeedback.learnedPreferences = {
-            suppressedCategories: [],
-            categoryToleranceMultipliers: {},
-            whitelistedMerchants: [],
-            preferredTickers: [],
-            acceptedProviders: []
-          };
-        }
+      if (ensureAdvisorFeedbackShape(state)) {
+        mutated = true;
       }
 
       if (initialVersion < 3) {
@@ -364,22 +461,26 @@
      */
     getRates(stateOverride = null) {
       const state = stateOverride || this.loadState();
-      const base = (state && state.exchangeRates) || (state && state.settings && state.settings.rates) || {};
-      const eur = Number(base.EUR || base.CZK_EUR || 25.0);
-      const usd = Number(base.USD || base.CZK_USD || 23.0);
-      const gbp = Number(base.GBP || base.CZK_GBP || 29.5);
-      return {
+      const settingsRates = (state && state.settings && state.settings.rates) || {};
+      const exchangeRates = (state && state.exchangeRates) || {};
+      const base = (state && state.exchangeRates) || settingsRates;
+      const extra = Object.assign({}, extractExtraRates(settingsRates), extractExtraRates(exchangeRates));
+      const eur = parsePositiveRate(base.EUR) ?? parsePositiveRate(base.CZK_EUR) ?? 25.0;
+      const usd = parsePositiveRate(base.USD) ?? parsePositiveRate(base.CZK_USD) ?? 23.0;
+      const gbp = parsePositiveRate(base.GBP) ?? parsePositiveRate(base.CZK_GBP) ?? 29.5;
+      const gbpPence = parsePositiveRate(base.GBp) ?? Math.round((gbp / 100.0) * 10000) / 10000;
+      return Object.assign(extra, {
         EUR: eur,
         USD: usd,
         GBP: gbp,
-        GBp: Math.round((gbp / 100.0) * 10000) / 10000,
+        GBp: gbpPence,
         CZK: 1.0,
         CZK_EUR: eur,
         CZK_USD: usd,
         CZK_GBP: gbp,
         lastUpdated: base.lastUpdated || new Date().toISOString().slice(0, 10),
         source: base.source || 'Default Baseline'
-      };
+      });
     },
 
     getExchangeRates(stateOverride = null) {
@@ -388,21 +489,31 @@
 
     /**
      * Update exchange rates in state and persist to LocalStorage.
-     * @param {Object} newRates - `{ EUR, USD, GBP, lastUpdated?, source? }`
+     * Preserves all valid currencies and rejects non-positive/non-finite inputs.
+     * @param {Object} newRates - `{ EUR, USD, GBP, ..., lastUpdated?, source? }`
      * @param {Object} [stateOverride]
      * @returns {Object} Updated exchange rates object
      */
     updateRates(newRates, stateOverride = null) {
       const state = stateOverride || this.loadState();
       const current = this.getRates(state);
-      const eur = Number(newRates.EUR || newRates.CZK_EUR || current.EUR || 25.0);
-      const usd = Number(newRates.USD || newRates.CZK_USD || current.USD || 23.0);
-      const gbp = Number(newRates.GBP || newRates.CZK_GBP || current.GBP || 29.5);
-      const gbpPence = Math.round((gbp / 100.0) * 10000) / 10000;
-      const lastUpdated = newRates.lastUpdated || new Date().toISOString().split('T')[0];
-      const source = newRates.source || current.source || 'Manual / Custom';
+      if (!newRates || typeof newRates !== 'object' || Array.isArray(newRates)) {
+        return current;
+      }
 
-      const updated = {
+      const eur = parsePositiveRate(newRates.EUR) ?? parsePositiveRate(newRates.CZK_EUR) ?? current.EUR ?? 25.0;
+      const usd = parsePositiveRate(newRates.USD) ?? parsePositiveRate(newRates.CZK_USD) ?? current.USD ?? 23.0;
+      const newGbp = parsePositiveRate(newRates.GBP) ?? parsePositiveRate(newRates.CZK_GBP);
+      const gbp = newGbp ?? current.GBP ?? 29.5;
+      const explicitGbpPence = parsePositiveRate(newRates.GBp);
+      const gbpPence = explicitGbpPence !== null
+        ? explicitGbpPence
+        : (newGbp !== null ? Math.round((gbp / 100.0) * 10000) / 10000 : (current.GBp || Math.round((gbp / 100.0) * 10000) / 10000));
+      const lastUpdated = (typeof newRates.lastUpdated === 'string' && newRates.lastUpdated) || new Date().toISOString().split('T')[0];
+      const source = (typeof newRates.source === 'string' && newRates.source) || current.source || 'Manual / Custom';
+
+      const mergedExtra = Object.assign({}, extractExtraRates(current), extractExtraRates(newRates));
+      const updated = Object.assign(mergedExtra, {
         EUR: eur,
         USD: usd,
         GBP: gbp,
@@ -413,11 +524,14 @@
         CZK_GBP: gbp,
         lastUpdated,
         source
-      };
+      });
 
       state.exchangeRates = updated;
       state.settings = state.settings || {};
-      state.settings.rates = Object.assign({}, state.settings.rates, updated);
+      const nextSettingsRates = {};
+      safeAssignOwn(nextSettingsRates, state.settings.rates);
+      safeAssignOwn(nextSettingsRates, updated);
+      state.settings.rates = nextSettingsRates;
       this.saveState(state);
       return updated;
     },
@@ -472,8 +586,8 @@
         state.categoryRules = {};
       }
       if (global.PFD && global.PFD.Parser && global.PFD.Parser.learnedRules) {
-        Object.assign(state.categoryRules, global.PFD.Parser.learnedRules);
-        Object.assign(global.PFD.Parser.learnedRules, state.categoryRules);
+        safeAssignOwn(state.categoryRules, global.PFD.Parser.learnedRules);
+        safeAssignOwn(global.PFD.Parser.learnedRules, state.categoryRules);
       }
 
       if (!options.skipBalanceSync && global.PFD && global.PFD.Assets && typeof global.PFD.Assets.syncDynamicBalances === 'function') {
@@ -527,6 +641,7 @@
       freshState.previouslySelectedTickers = Array.isArray(freshState.previouslySelectedTickers)
         ? freshState.previouslySelectedTickers
         : ['VWCE', 'VUAA', 'IWDA'];
+      ensureAdvisorFeedbackShape(freshState);
       freshState.lastUpdated = new Date().toISOString();
       _stateRevision += 1;
       const serialized = JSON.stringify(freshState);
@@ -584,7 +699,7 @@
         throw new Error('Malformed JSON backup: ' + e.message);
       }
 
-      if (!parsed || typeof parsed !== 'object') {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Backup data must be an object');
       }
       if (!Array.isArray(parsed.transactions)) {
@@ -593,9 +708,12 @@
       if (!Array.isArray(parsed.recurring)) {
         throw new Error('Invalid backup schema: missing recurring array');
       }
-      if (!parsed.assets || typeof parsed.assets !== 'object') {
+      if (!parsed.assets || typeof parsed.assets !== 'object' || Array.isArray(parsed.assets)) {
         throw new Error('Invalid backup schema: missing assets configuration');
       }
+
+      // Strip prototype pollution keys (__proto__, constructor, prototype) recursively
+      parsed = sanitizeObjectDeep(parsed);
 
       // Automatically migrate imported legacy backups (skip redundant persist before saveState)
       const migrated = this.migrateState(parsed, { persist: false });
@@ -618,7 +736,7 @@
       const state = this.loadState();
       state.categoryRules = state.categoryRules || {};
       const parser = (global.PFD && global.PFD.Parser) || null;
-      const existingIds = new Set(state.transactions.map(t => t.id));
+      const existingIds = new Set(state.transactions.filter(t => t && t.id).map(t => t.id));
       let addedCount = 0;
 
       for (const tx of newTxs) {
@@ -680,8 +798,12 @@
           (tx.description && String(tx.description).trim()) ||
           `Deposit (${tx.displayDate || tx.date || ''})`;
 
-        const val = Math.round(Math.abs(Number(tx.amount) || 0) * 100) / 100;
-        const curr = (tx.currency || (state.settings && state.settings.currency) || 'EUR').toUpperCase().trim();
+        const rawCurr = String(tx.currency || (state.settings && state.settings.currency) || 'EUR').trim();
+        const isGbpPence = rawCurr === 'GBp';
+        const curr = isGbpPence ? 'GBP' : rawCurr.toUpperCase();
+        const rawAmt = Number(tx.amount);
+        const safeAmt = Number.isFinite(rawAmt) ? Math.abs(rawAmt) : 0;
+        const val = Math.round((isGbpPence ? safeAmt / 100.0 : safeAmt) * 100) / 100;
         const institution = String(tx.accountName || tx.account || 'Transaction Deposit').trim();
         const note = String(
           tx.notes || tx.description || `Linked from transaction on ${tx.displayDate || tx.date || ''}`
@@ -710,9 +832,13 @@
         }
       } else if (existingIdx >= 0) {
         state.assets.deposits.splice(existingIdx, 1);
+        delete tx.depositAssetName;
         return { action: 'removed' };
       }
 
+      if (tx.depositAssetName !== undefined && (tx.category !== 'Deposit' || tx.isInternal)) {
+        delete tx.depositAssetName;
+      }
       return { action: 'noop' };
     },
 
@@ -723,13 +849,18 @@
      * @returns {Object|null} Updated transaction or null if not found
      */
     updateTransaction(id, updates) {
-      if (!id || !updates) return null;
+      if (!id || !updates || typeof updates !== 'object') return null;
       const state = this.loadState();
-      const tx = state.transactions.find(t => t.id === id);
+      const tx = state.transactions.find(t => t && t.id === id);
       if (!tx) return null;
 
-      // Apply updates
-      Object.assign(tx, updates);
+      // Apply updates without allowing tx.id or prototype keys to be overwritten
+      const origId = tx.id;
+      for (const k of Object.keys(updates)) {
+        if (k === 'id' || DANGEROUS_KEYS.has(k)) continue;
+        tx[k] = updates[k];
+      }
+      tx.id = origId;
       tx.isEdited = true;
 
       // Handle ticker & stockPrice updates
@@ -757,7 +888,7 @@
           const num = typeof updates.stockPrice === 'string'
             ? Number(updates.stockPrice.trim().replace(',', '.'))
             : Number(updates.stockPrice);
-          p = isNaN(num) || num < 0 ? null : num;
+          p = !Number.isFinite(num) || num < 0 ? null : num;
         }
         tx.stockPrice = p;
       }
@@ -804,9 +935,12 @@
 
       if (Array.isArray(state?.transactions)) {
         state.transactions.forEach(t => {
-          const sym = t.ticker || t.tickerSymbol;
-          if (typeof sym === 'string' && sym.trim()) {
-            set.add(sym.trim().toUpperCase());
+          if (!t || typeof t !== 'object') return;
+          const primary = typeof t.ticker === 'string' ? t.ticker.trim() : '';
+          const fallback = typeof t.tickerSymbol === 'string' ? t.tickerSymbol.trim() : '';
+          const sym = primary || fallback;
+          if (sym) {
+            set.add(sym.toUpperCase());
           }
         });
       }
@@ -881,7 +1015,7 @@
       if (!id) return false;
       const state = this.loadState();
       const initialLen = state.transactions.length;
-      state.transactions = state.transactions.filter(t => t.id !== id);
+      state.transactions = state.transactions.filter(t => t && t.id !== id);
 
       if (state.transactions.length !== initialLen) {
         if (state.assets && Array.isArray(state.assets.deposits)) {
@@ -907,7 +1041,7 @@
       const state = this.loadState();
       const initialLen = state.transactions.length;
 
-      state.transactions = state.transactions.filter(t => !idSet.has(t.id));
+      state.transactions = state.transactions.filter(t => t && !idSet.has(t.id));
       const deletedCount = initialLen - state.transactions.length;
 
       if (deletedCount > 0) {
@@ -928,23 +1062,7 @@
      */
     getAdvisorFeedback(stateOverride = null) {
       const state = stateOverride || this.loadState();
-      if (!state.advisorFeedback || typeof state.advisorFeedback !== 'object') {
-        state.advisorFeedback = {
-          rejectedIds: [],
-          completedIds: [],
-          entries: [],
-          learnedPreferences: {
-            suppressedCategories: [],
-            categoryToleranceMultipliers: {},
-            whitelistedMerchants: [],
-            preferredTickers: [],
-            acceptedProviders: []
-          }
-        };
-      }
-      if (!Array.isArray(state.advisorFeedback.completedIds)) {
-        state.advisorFeedback.completedIds = [];
-      }
+      ensureAdvisorFeedbackShape(state);
       return state.advisorFeedback;
     },
 

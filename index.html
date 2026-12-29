@@ -1628,7 +1628,7 @@
                   <option value="USD">USD</option>
                   <option value="__other__">+ Add another currency...</option>
                 </select>
-                <input type="text" id="asset-currency-other" class="form-input hidden" style="margin-top: 0.45rem; text-transform: uppercase;" placeholder="Enter currency code (e.g. GBP, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="5" autocomplete="off">
+                <input type="text" id="asset-currency-other" class="form-input hidden" style="margin-top: 0.45rem; text-transform: uppercase;" placeholder="Enter currency code (e.g. GBP, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="3" pattern="[A-Za-z]{3}" title="3-letter ISO currency code (e.g. EUR, USD, GBP)" autocomplete="off">
               </div>
               <div class="form-group col-6">
                 <label for="asset-institution">Institution / Platform</label>
@@ -1693,7 +1693,7 @@
                   <option value="USD">USD</option>
                   <option value="__other__">+ Add another currency...</option>
                 </select>
-                <input type="text" id="asset-holding-price-currency-other" class="form-input hidden" style="margin-top: 0.45rem;" placeholder="Enter currency (e.g. GBP, GBp, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="5" autocomplete="off">
+                <input type="text" id="asset-holding-price-currency-other" class="form-input hidden" style="margin-top: 0.45rem;" placeholder="Enter currency (e.g. GBP, GBp, CHF, CZK)" list="pfd-all-currencies-datalist" maxlength="3" pattern="[A-Za-z]{3}" title="3-letter currency code (e.g. EUR, USD, GBP, GBp)" autocomplete="off">
                 <datalist id="pfd-all-currencies-datalist">
                   <option value="EUR">EUR — Euro</option>
                   <option value="USD">USD — US Dollar</option>
@@ -1727,75 +1727,7 @@
   </div>
 
   <!-- ========================================================
-       MODAL 5: ADD / EDIT PORTFOLIO & RSU HOLDING MODAL
-       ======================================================== -->
-  <div id="modal-holding" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-holding-title">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <h3 id="modal-holding-title">Add Portfolio Holding</h3>
-        <button type="button" id="btn-close-holding-modal" class="btn-close-modal" aria-label="Close dialog">&times;</button>
-      </div>
-      <form id="form-holding">
-        <div class="modal-body">
-          <input type="hidden" id="holding-id">
-
-          <div class="form-row">
-            <div class="form-group col-6">
-              <label for="holding-account">Portfolio Account</label>
-              <select id="holding-account" class="form-select" style="width: 100%;">
-                <option value="main">Main Portfolio</option>
-              </select>
-            </div>
-            <div class="form-group col-6">
-              <label for="holding-symbol">Ticker Symbol</label>
-              <input type="text" id="holding-symbol" class="form-input" required style="text-transform: uppercase;" autocomplete="off" placeholder="e.g. VT, VTI, AAPL">
-            </div>
-          </div>
-
-          <div class="form-group">
-            <label for="holding-name">Security Name</label>
-            <input type="text" id="holding-name" class="form-input" required placeholder="e.g. Vanguard FTSE All-World UCITS ETF">
-          </div>
-
-          <div class="form-row">
-            <div class="form-group col-6">
-              <label for="holding-shares">Shares / Position</label>
-              <input type="number" id="holding-shares" step="0.0001" min="0" class="form-input" required placeholder="0.0000">
-            </div>
-            <div class="form-group col-6">
-              <label for="holding-last-price">Last Price</label>
-              <input type="number" id="holding-last-price" step="0.01" min="0" class="form-input" required placeholder="0.00">
-            </div>
-          </div>
-
-          <div class="form-row">
-            <div class="form-group col-6">
-              <label for="holding-price-currency">Price Currency</label>
-              <select id="holding-price-currency" class="form-select" style="width: 100%;">
-                <option value="EUR">EUR</option>
-                <option value="GBp">GBp (Pence Sterling)</option>
-                <option value="GBP">GBP (Pounds)</option>
-                <option value="USD">USD</option>
-                <option value="CZK">CZK</option>
-              </select>
-            </div>
-            <div class="form-group col-6">
-              <label for="holding-cost-basis">Total Cost Basis (Native)</label>
-              <input type="number" id="holding-cost-basis" step="0.01" min="0" class="form-input" placeholder="Optional cost basis">
-            </div>
-          </div>
-        </div>
-
-        <div class="modal-footer">
-          <button type="button" id="btn-cancel-holding-modal" class="btn btn-secondary">Cancel</button>
-          <button type="submit" id="btn-save-holding" class="btn btn-primary">Save Holding</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ========================================================
-       MODAL 6: DAILY EXCHANGE RATES MODAL
+       MODAL 5: DAILY EXCHANGE RATES MODAL
        ======================================================== -->
   <div id="modal-fx" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-fx-title">
     <div class="modal-dialog modal-dialog-sm">

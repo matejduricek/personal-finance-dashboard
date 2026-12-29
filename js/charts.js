@@ -23,7 +23,8 @@
       liquid: '#22a6d8',         // M3 Cerulean Blue
       ibkrMain: '#c84b9e',       // M3 Refined Magenta-Orchid
       deposits: '#22b58b',       // M3 Balanced Emerald
-      ibkrSecondary: '#e59a3c'   // M3 Warm Amber
+      ibkrSecondary: '#e59a3c',  // M3 Warm Amber
+      ibkrCustom: '#14b8a6'      // M3 Teal
     },
     projections: {
       portfolio: '#4b7bf5',      // M3 Sapphire Blue
@@ -48,8 +49,9 @@
   }
 
   function formatCompact(val, currency = 'EUR') {
-    if (val === null || val === undefined || isNaN(val)) return `0 ${currency}`;
+    if (val === null || val === undefined || val === '') return `0 ${currency}`;
     const num = Number(val);
+    if (!Number.isFinite(num)) return `0 ${currency}`;
     if (Math.abs(num) >= 1e12) {
       return `${(num / 1e12).toFixed(2)}T ${currency}`;
     }
@@ -69,8 +71,9 @@
     let maxVal = 1000;
     for (let i = 0; i < points.length; i++) {
       const p = points[i];
-      if (p.futureValue > maxVal) maxVal = p.futureValue;
-      if (p.totalContributions > maxVal) maxVal = p.totalContributions;
+      if (!p) continue;
+      if (Number.isFinite(p.futureValue) && p.futureValue > maxVal) maxVal = p.futureValue;
+      if (Number.isFinite(p.totalContributions) && p.totalContributions > maxVal) maxVal = p.totalContributions;
     }
     const exp = Math.floor(Math.log10(maxVal));
     const base = Math.pow(10, exp);
@@ -132,17 +135,24 @@
         liquid: '#67e8f9',
         ibkrMain: '#7cb3ff',
         deposits: '#fde047',
-        ibkrSecondary: '#f9a8d4'
+        ibkrSecondary: '#f9a8d4',
+        ibkrCustom: '#5eead4'
       };
+
+      const safeCurrency = escapeXml(currency);
+      const resolvePaletteColor = (id, fallback) =>
+        Object.prototype.hasOwnProperty.call(PALETTES.netWorth, id) ? PALETTES.netWorth[id] : fallback;
 
       const buildSliceGrad = (id, baseColor) => {
         const safeId = String(id || 'slice').replace(/[^a-zA-Z0-9_-]/g, '');
-        const hi = SLICE_HIGHLIGHTS[id] || baseColor;
+        const hi = Object.prototype.hasOwnProperty.call(SLICE_HIGHLIGHTS, id) ? SLICE_HIGHLIGHTS[id] : baseColor;
+        const safeHi = escapeXml(hi);
+        const safeBase = escapeXml(baseColor);
         defsMarkup += `
           <linearGradient id="pfd-slice-grad-${safeId}" x1="0%" y1="0%" x2="100%" y2="100%">
-            <stop offset="0%" stop-color="${hi}" />
-            <stop offset="55%" stop-color="${baseColor}" />
-            <stop offset="100%" stop-color="${baseColor}" stop-opacity="0.92" />
+            <stop offset="0%" stop-color="${safeHi}" />
+            <stop offset="55%" stop-color="${safeBase}" />
+            <stop offset="100%" stop-color="${safeBase}" stop-opacity="0.92" />
           </linearGradient>
         `;
         return `url(#pfd-slice-grad-${safeId})`;
@@ -154,15 +164,16 @@
           <circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="rgba(148, 179, 255, 0.22)" stroke-width="${R - r}" stroke-dasharray="6 5" opacity="0.7" />
           <text x="${cx}" y="${cy}" text-anchor="middle" dominant-baseline="middle" fill="#8e9ec2" font-size="12" font-weight="500" font-family="var(--font-stack)">No Asset Data</text>
         `;
-      } else if (validSlices.length === 1 || validSlices[0].value >= total * 0.9999) {
+      } else if (validSlices.length === 1 || Number(validSlices[0].value) >= computedTotal * 0.9999) {
         // Single 100% slice
         const s = validSlices[0];
-        const color = s.color || PALETTES.netWorth[s.id] || '#0d9488';
+        const val = Number(s.value);
+        const color = s.color || resolvePaletteColor(s.id, '#0d9488');
         const fillRef = buildSliceGrad(s.id, color);
         const d = `M ${cx} ${cy - R} A ${R} ${R} 0 1 1 ${cx} ${cy + R} A ${R} ${R} 0 1 1 ${cx} ${cy - R} M ${cx} ${cy - r} A ${r} ${r} 0 1 0 ${cx} ${cy + r} A ${r} ${r} 0 1 0 ${cx} ${cy - r} Z`;
         pathsMarkup = `
-          <path d="${d}" fill="${fillRef}" stroke="rgba(10, 15, 30, 0.85)" stroke-width="2.5" stroke-linejoin="round" class="donut-slice" data-slice-id="${escapeXml(s.id)}" data-label="${escapeXml(s.label)}" data-value="${s.value}" data-percent="100" tabindex="0" role="graphics-symbol" aria-label="${escapeXml(s.label)}: ${formatNumber(s.value)} ${currency} (100%)">
-            <title>${escapeXml(s.label)}: ${formatNumber(s.value)} ${currency} (100%)</title>
+          <path d="${d}" fill="${fillRef}" stroke="rgba(10, 15, 30, 0.85)" stroke-width="2.5" stroke-linejoin="round" class="donut-slice" data-slice-id="${escapeXml(s.id)}" data-label="${escapeXml(s.label)}" data-value="${val}" data-percent="100" tabindex="0" role="graphics-symbol" aria-label="${escapeXml(s.label)}: ${formatNumber(val)} ${safeCurrency} (100%)">
+            <title>${escapeXml(s.label)}: ${formatNumber(val)} ${safeCurrency} (100%)</title>
           </path>
         `;
       } else {
@@ -176,7 +187,7 @@
           currentAngle = endAngle;
 
           const pct = ((val / total) * 100).toFixed(1);
-          const color = s.color || PALETTES.netWorth[s.id] || '#0d9488';
+          const color = s.color || resolvePaletteColor(s.id, '#0d9488');
           const fillRef = buildSliceGrad(s.id, color);
 
           // Coordinates offset by -PI/2 (starting at 12 o'clock)
@@ -196,8 +207,8 @@
           const d = `M ${x1} ${y1} A ${R} ${R} 0 ${largeArcFlag} 1 ${x2} ${y2} L ${x3} ${y3} A ${r} ${r} 0 ${largeArcFlag} 0 ${x4} ${y4} Z`;
 
           pathsMarkup += `
-            <path d="${d}" fill="${fillRef}" stroke="rgba(10, 15, 30, 0.85)" stroke-width="2.5" stroke-linejoin="round" class="donut-slice" data-slice-id="${escapeXml(s.id)}" data-label="${escapeXml(s.label)}" data-value="${val}" data-percent="${pct}" tabindex="0" role="graphics-symbol" aria-label="${escapeXml(s.label)}: ${formatNumber(val)} ${currency} (${pct}%)">
-              <title>${escapeXml(s.label)}: ${formatNumber(val)} ${currency} (${pct}%)</title>
+            <path d="${d}" fill="${fillRef}" stroke="rgba(10, 15, 30, 0.85)" stroke-width="2.5" stroke-linejoin="round" class="donut-slice" data-slice-id="${escapeXml(s.id)}" data-label="${escapeXml(s.label)}" data-value="${val}" data-percent="${pct}" tabindex="0" role="graphics-symbol" aria-label="${escapeXml(s.label)}: ${formatNumber(val)} ${safeCurrency} (${pct}%)">
+              <title>${escapeXml(s.label)}: ${formatNumber(val)} ${safeCurrency} (${pct}%)</title>
             </path>
           `;
         });
@@ -245,17 +256,19 @@
       const svgMarkup = this.generateDonutSVG(validSlices, Object.assign({}, options, { currency, totalOverride: total }));
 
       // Generate HTML Legend
+      const safeLegendCurrency = escapeXml(currency);
       let legendMarkup = '<div class="donut-legend-grid">';
       validSlices.forEach(s => {
         const val = Number(s.value);
         const pct = total > 0 ? ((val / total) * 100).toFixed(1) : '0.0';
-        const color = s.color || PALETTES.netWorth[s.id] || '#38bdf8';
+        const paletteColor = Object.prototype.hasOwnProperty.call(PALETTES.netWorth, s.id) ? PALETTES.netWorth[s.id] : '#38bdf8';
+        const color = escapeXml(s.color || paletteColor);
         legendMarkup += `
           <div class="donut-legend-item" data-slice-id="${escapeXml(s.id)}" tabindex="0">
             <span class="donut-legend-badge" style="background-color: ${color}; box-shadow: 0 0 8px ${color}66;"></span>
             <span class="donut-legend-name">${escapeXml(s.label)}</span>
             <span class="donut-legend-pct tabular-nums">${pct}%</span>
-            <span class="donut-legend-val tabular-nums">${formatNumber(val)} ${currency}</span>
+            <span class="donut-legend-val tabular-nums">${formatNumber(val)} ${safeLegendCurrency}</span>
           </div>
         `;
       });
@@ -387,7 +400,7 @@
         {
           id: 'liquid',
           label: 'Liquid Cash & Funds',
-          value: netWorthData.liquidNonIbkr !== undefined ? netWorthData.liquidNonIbkr : (netWorthData.liquid - (netWorthData.ibkrMain || 0) - (netWorthData.ibkrSecondary || 0)),
+          value: netWorthData.liquidNonIbkr !== undefined ? netWorthData.liquidNonIbkr : (netWorthData.liquid - (netWorthData.ibkrMain || 0) - (netWorthData.ibkrSecondary || 0) - (netWorthData.ibkrCustom || 0)),
           color: PALETTES.netWorth.liquid
         },
         {
@@ -407,6 +420,12 @@
           label: 'Secondary Portfolio',
           value: netWorthData.ibkrSecondary || 0,
           color: PALETTES.netWorth.ibkrSecondary
+        },
+        {
+          id: 'ibkrCustom',
+          label: 'Custom Portfolios',
+          value: netWorthData.ibkrCustom || 0,
+          color: PALETTES.netWorth.ibkrCustom
         }
       ].sort((a, b) => Number(b.value) - Number(a.value));
 
@@ -429,7 +448,10 @@
       const plotW = width - margin.left - margin.right;
       const plotH = height - margin.top - margin.bottom;
       const currency = options.currency || 'EUR';
-      const maxYears = options.horizonYears || (trajectory && trajectory.length > 0 ? trajectory[trajectory.length - 1].year : 30);
+      const rawMaxYears = options.horizonYears !== undefined
+        ? Number(options.horizonYears)
+        : (trajectory && trajectory.length > 0 ? Number(trajectory[trajectory.length - 1].year) : 30);
+      const maxYears = Number.isFinite(rawMaxYears) && rawMaxYears >= 0 ? rawMaxYears : 30;
 
       const points = trajectory || [];
       if (points.length === 0) {
@@ -440,8 +462,14 @@
       const yCeil = computeNiceYCeil(points);
 
       // Coordinate helper functions
-      const getX = year => margin.left + (year / maxYears) * plotW;
-      const getY = val => margin.top + plotH - (Math.min(val, yCeil) / yCeil) * plotH;
+      const getX = year => {
+        const safeYr = Number.isFinite(Number(year)) ? Number(year) : 0;
+        return maxYears > 0 ? margin.left + (safeYr / maxYears) * plotW : margin.left;
+      };
+      const getY = val => {
+        const safeVal = Number.isFinite(Number(val)) ? Number(val) : 0;
+        return margin.top + plotH - (Math.max(0, Math.min(safeVal, yCeil)) / yCeil) * plotH;
+      };
 
       // 2. Y-Axis Grid Lines & Ticks (5 intervals)
       let yAxisMarkup = '';
@@ -640,14 +668,22 @@
       const height = options.height || 300;
       const plotW = width - margin.left - margin.right;
       const plotH = height - margin.top - margin.bottom;
-      const maxYears = options.horizonYears || points[points.length - 1].year;
+      const rawMaxYears = options.horizonYears !== undefined ? Number(options.horizonYears) : Number(points[points.length - 1].year);
+      const maxYears = Number.isFinite(rawMaxYears) && rawMaxYears >= 0 ? rawMaxYears : 30;
       const wrapperEl = containerEl.querySelector('.area-chart-wrapper');
       let lastHoveredYear = null;
 
       const yCeil = computeNiceYCeil(points);
+      const safeTooltipCurrency = escapeXml(currency);
 
-      const getX = yr => margin.left + (yr / maxYears) * plotW;
-      const getY = val => margin.top + plotH - (Math.min(val, yCeil) / yCeil) * plotH;
+      const getX = yr => {
+        const safeYr = Number.isFinite(Number(yr)) ? Number(yr) : 0;
+        return maxYears > 0 ? margin.left + (safeYr / maxYears) * plotW : margin.left;
+      };
+      const getY = val => {
+        const safeVal = Number.isFinite(Number(val)) ? Number(val) : 0;
+        return margin.top + plotH - (Math.max(0, Math.min(safeVal, yCeil)) / yCeil) * plotH;
+      };
 
       let _pointerRafId = null;
       let _pendingClientX = 0;
@@ -687,9 +723,9 @@
           const interest = pt.interestEarned !== undefined ? pt.interestEarned : (pt.futureValue - pt.totalContributions);
           tooltipEl.innerHTML = `
             <div class="tooltip-header">Year ${targetYear} (${targetYear * 12} mo)</div>
-            <div class="tooltip-row"><span class="tooltip-label" style="color: #34d399;">● Portfolio:</span><span class="tooltip-val tabular-nums">${formatNumber(pt.futureValue)} ${currency}</span></div>
-            <div class="tooltip-row"><span class="tooltip-label" style="color: #5ea0ff;">● Contributed:</span><span class="tooltip-val tabular-nums">${formatNumber(pt.totalContributions)} ${currency}</span></div>
-            <div class="tooltip-row"><span class="tooltip-label" style="color: #a78bfa;">● Interest:</span><span class="tooltip-val tabular-nums">+${formatNumber(interest)} ${currency}</span></div>
+            <div class="tooltip-row"><span class="tooltip-label" style="color: #34d399;">● Portfolio:</span><span class="tooltip-val tabular-nums">${formatNumber(pt.futureValue)} ${safeTooltipCurrency}</span></div>
+            <div class="tooltip-row"><span class="tooltip-label" style="color: #5ea0ff;">● Contributed:</span><span class="tooltip-val tabular-nums">${formatNumber(pt.totalContributions)} ${safeTooltipCurrency}</span></div>
+            <div class="tooltip-row"><span class="tooltip-label" style="color: #a78bfa;">● Interest:</span><span class="tooltip-val tabular-nums">+${formatNumber(interest)} ${safeTooltipCurrency}</span></div>
           `;
           tooltipEl.classList.remove('hidden');
         }

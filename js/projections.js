@@ -40,19 +40,27 @@
      * @returns {{ years: number, months: number, futureValue: number, totalContributions: number, interestEarned: number, annualReturnRate: number }}
      */
     computeGrowth(initialBalances, monthlyContributions, annualReturnRate, years) {
-      const P0 = typeof initialBalances === 'number' ? initialBalances : (initialBalances?.total || 0);
-      const PMT = typeof monthlyContributions === 'number' ? monthlyContributions : (monthlyContributions?.total || 0);
-      const r = Number(annualReturnRate || 0);
-      const t = Number(years || 0);
+      const rawP0 = typeof initialBalances === 'number' ? initialBalances : Number(initialBalances?.total);
+      const P0 = Number.isFinite(rawP0) ? rawP0 : 0;
+      const rawPMT = typeof monthlyContributions === 'number' ? monthlyContributions : Number(monthlyContributions?.total);
+      const PMT = Number.isFinite(rawPMT) ? rawPMT : 0;
+      const rawR = Number(annualReturnRate);
+      const r = Number.isFinite(rawR) ? rawR : 0;
+      const rawT = Number(years);
+      const t = Number.isFinite(rawT) ? Math.max(0, rawT) : 0;
       const n = Math.round(t * 12);
 
       let fv = 0;
-      if (r <= 0) {
+      if (r === 0 || n === 0) {
         fv = P0 + PMT * n;
       } else {
         const i = r / 12.0;
-        const compoundFactor = Math.pow(1 + i, n);
-        fv = P0 * compoundFactor + PMT * ((compoundFactor - 1) / i);
+        if (1 + i <= 0) {
+          fv = 0;
+        } else {
+          const compoundFactor = Math.pow(1 + i, n);
+          fv = P0 * compoundFactor + PMT * ((compoundFactor - 1) / i);
+        }
       }
 
       const totalContributions = P0 + PMT * n;
@@ -113,7 +121,7 @@
       if (Models && typeof Models.computeNetWorth === 'function') {
         const nwCzk = Models.computeNetWorth(st?.assets, st?.ibkrHoldings, 'CZK', effectiveRates);
         ibkrMainCzk = Number(nwCzk.ibkrMain || 0);
-        ibkrSecondaryCzk = Number(nwCzk.ibkrSecondary || nwCzk.ibkrCustom || 0);
+        ibkrSecondaryCzk = Number(nwCzk.ibkrSecondary || 0) + Number(nwCzk.ibkrCustom || 0);
       }
 
       let mainPmtCzk = 0;
@@ -122,16 +130,24 @@
 
       for (let i = 0; i < recurring.length; i++) {
         const item = recurring[i];
-        if (item.group === 'investment' && item.active !== false) {
-          const itemValCzk = Models
-            ? Models.convertCurrency(item.amount, item.currency || 'CZK', 'CZK', effectiveRates)
-            : Number(item.amount || 0);
-          const nm = String(item.name || '').toLowerCase();
-          if (nm.includes('secondary') || nm.includes('family') || nm.includes('sub-account')) {
-            secondaryPmtCzk += itemValCzk;
-          } else {
-            mainPmtCzk += itemValCzk;
-          }
+        if (!item || item.group !== 'investment' || item.active === false) continue;
+        const rawAmt = Number(item.amount) || 0;
+        let itemValCzk = Models
+          ? Models.convertCurrency(rawAmt, item.currency || 'CZK', 'CZK', effectiveRates)
+          : rawAmt;
+        const cadence = String(item.cadence || 'monthly').toLowerCase().trim();
+        if (cadence === 'annually' || cadence === 'annual' || cadence === 'yearly') {
+          itemValCzk = itemValCzk / 12;
+        } else if (cadence === 'bi-annually' || cadence === 'semi-annually' || cadence === 'semiannually') {
+          itemValCzk = itemValCzk / 6;
+        } else if (cadence === 'quarterly') {
+          itemValCzk = itemValCzk / 3;
+        }
+        const nm = String(item.name || '').toLowerCase();
+        if (nm.includes('secondary') || nm.includes('family') || nm.includes('sub-account')) {
+          secondaryPmtCzk += itemValCzk;
+        } else {
+          mainPmtCzk += itemValCzk;
         }
       }
 
@@ -188,23 +204,28 @@
       const curr = bases.curr;
       const config = scenario === 'main' ? bases.main : (scenario === 'secondary' ? bases.secondary : bases.total);
       const P0 = config.P0;
-      const PMT = (contributionOverride !== null && contributionOverride !== undefined && !isNaN(contributionOverride))
-        ? Number(contributionOverride)
+      const hasValidOverride = contributionOverride !== null &&
+        contributionOverride !== undefined &&
+        (typeof contributionOverride !== 'string' || contributionOverride.trim() !== '') &&
+        Number.isFinite(Number(contributionOverride));
+      const PMT = hasValidOverride
+        ? Math.max(0, Number(contributionOverride))
         : config.defaultPMT;
+      const safeRate = Number.isFinite(Number(annualReturnRate)) ? Number(annualReturnRate) : 0;
 
-      const y10 = this.computeGrowth(P0, PMT, annualReturnRate, 10);
-      const y20 = this.computeGrowth(P0, PMT, annualReturnRate, 20);
-      const y30 = this.computeGrowth(P0, PMT, annualReturnRate, 30);
+      const y10 = this.computeGrowth(P0, PMT, safeRate, 10);
+      const y20 = this.computeGrowth(P0, PMT, safeRate, 20);
+      const y30 = this.computeGrowth(P0, PMT, safeRate, 30);
 
       // Dedicated Secondary Portfolio 30y calculation
       const secondaryConfig = bases.secondary;
-      const secondary30 = this.computeGrowth(secondaryConfig.P0, secondaryConfig.defaultPMT, annualReturnRate, 30);
+      const secondary30 = this.computeGrowth(secondaryConfig.P0, secondaryConfig.defaultPMT, safeRate, 30);
 
       return {
         scenario,
         P0,
         PMT,
-        annualReturnRate,
+        annualReturnRate: safeRate,
         currency: curr,
         config,
         y10,

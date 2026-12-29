@@ -23,7 +23,9 @@
   }
 
   function clamp(val, min, max) {
-    return Math.max(min, Math.min(max, val));
+    const num = Number(val);
+    if (!Number.isFinite(num)) return min;
+    return Math.max(min, Math.min(max, num));
   }
 
   /**
@@ -129,10 +131,10 @@
     const overallMonthCount = Math.max(1, allMonths.size || 1);
 
     const avgMonthlyCCSpendCZK = totalCCSpendCZK / ccMonthCount;
-    const avgMonthlyDeliveryCZK = deliveryTotalCZK / ccMonthCount;
-    const avgMonthlyGroceriesCZK = groceriesTotalCZK / ccMonthCount;
-    const avgMonthlyOnlineGroceriesCZK = onlineGroceriesTotalCZK / ccMonthCount;
-    const avgMonthlyDiningCZK = diningTotalCZK / ccMonthCount;
+    const avgMonthlyDeliveryCZK = deliveryTotalCZK / overallMonthCount;
+    const avgMonthlyGroceriesCZK = groceriesTotalCZK / overallMonthCount;
+    const avgMonthlyOnlineGroceriesCZK = onlineGroceriesTotalCZK / overallMonthCount;
+    const avgMonthlyDiningCZK = diningTotalCZK / overallMonthCount;
     const avgMonthlyShoppingCZK = shoppingTotalCZK / overallMonthCount;
 
     return {
@@ -293,16 +295,21 @@
     const breakdown = analyzeDiscretionaryBreakdown(transactions, rates);
 
     // Budgeted variable expenses (Groceries, Housing, Transportation) and budgeted subscriptions are already accounted for in budget
-    const variableBudgetCZK = budgetCZK.variableTotal !== undefined ? Number(budgetCZK.variableTotal) : 0;
-    const subsBudgetCZK = Number(budgetCZK.subsTotal || 0);
+    const rawVarBudget = budgetCZK.variableTotal !== undefined ? Number(budgetCZK.variableTotal) : 0;
+    const variableBudgetCZK = Number.isFinite(rawVarBudget) ? rawVarBudget : 0;
+    const rawSubsBudget = Number(budgetCZK.subsTotal || 0);
+    const subsBudgetCZK = Number.isFinite(rawSubsBudget) ? rawSubsBudget : 0;
 
     const actualDiscretionaryMonthlyCZK = Math.max(
       0,
       breakdown.avgMonthlyCCSpendCZK - variableBudgetCZK - subsBudgetCZK
     );
-    const discretionaryAllowanceCZK = budgetCZK.discretionaryAfterSubs !== undefined
-      ? budgetCZK.discretionaryAfterSubs
-      : budgetCZK.guiltFreeAfterSubs;
+    const rawDiscretionaryAllowance = budgetCZK.discretionaryAfterSubs !== undefined
+      ? Number(budgetCZK.discretionaryAfterSubs)
+      : (budgetCZK.guiltFreeAfterSubs !== undefined
+          ? Number(budgetCZK.guiltFreeAfterSubs)
+          : (takeHomeCZK - fixedTotalCZK - invTotalCZK - variableBudgetCZK - subsBudgetCZK));
+    const discretionaryAllowanceCZK = Number.isFinite(rawDiscretionaryAllowance) ? rawDiscretionaryAllowance : 0;
 
     let discRatio = 1.0;
     let s3 = 0;
@@ -404,8 +411,14 @@
 
     // 1. Paused / Zombie Subscriptions Leakage (Only genuinely active billing leaks within cadence window; cancelled subs excluded)
     const leakServices = pausedLeaks;
+    const toCZKVal = (amt, curr) => {
+      const n = Number(amt) || 0;
+      const c = curr || 'CZK';
+      if (c === 'CZK' || !Models) return n;
+      return Models.convertCurrency(n, c, 'CZK', rates);
+    };
     const monthlyLeakSumCZK = round2(
-      leakServices.reduce((acc, item) => acc + (Number(item.suggestedAmount) || 0), 0)
+      leakServices.reduce((acc, item) => acc + toCZKVal(item.suggestedAmount, item.currency), 0)
     );
     if (monthlyLeakSumCZK > 0) {
       const topNames = leakServices.slice(0, 4).map(s => (s.merchant || s.title || '').replace(/^Activate\s+/i, '').replace(/\s+Subscription$/i, '')).join(', ');
@@ -459,7 +472,9 @@
     // 4. Budget Alignment - Only shown when a recurring price discrepancy is still unresolved
     const topDiscrepancy = discrepancies[0] || null;
     if (topDiscrepancy) {
-      const varianceCZK = Math.abs(Number(topDiscrepancy.difference) || 0);
+      const varianceCZK = Math.abs(toCZKVal(topDiscrepancy.difference, topDiscrepancy.currency));
+      const discSuggestedCZK = toCZKVal(topDiscrepancy.suggestedAmount || 0, topDiscrepancy.currency);
+      const discCurrentCZK = toCZKVal(topDiscrepancy.currentAmount || 0, topDiscrepancy.currency);
       recommendations.push({
         id: 'rec_budget_alignment',
         priority: 'high',
@@ -469,7 +484,7 @@
         impactAnnual: toActive(varianceCZK * 12),
         impactFormatted: `${fmt(varianceCZK)}/mo variance tracked`,
         scoreBoost: '+5 pts',
-        description: `Detected a recurring price discrepancy (${fmt(topDiscrepancy.suggestedAmount || 0)}/mo actual vs ${fmt(topDiscrepancy.currentAmount || 0)}/mo budgeted), and discretionary card spend averages ${fmt(actualDiscretionaryMonthlyCZK)}/mo against your ${fmt(discretionaryAllowanceCZK)}/mo Discretionary Budget.`
+        description: `Detected a recurring price discrepancy (${fmt(discSuggestedCZK)}/mo actual vs ${fmt(discCurrentCZK)}/mo budgeted), and discretionary card spend averages ${fmt(actualDiscretionaryMonthlyCZK)}/mo against your ${fmt(discretionaryAllowanceCZK)}/mo Discretionary Budget.`
       });
     }
 

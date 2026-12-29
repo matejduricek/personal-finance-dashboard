@@ -41,19 +41,19 @@
   };
 
   function getDynamicReferenceDate(transactions = []) {
-    const today = new Date().toISOString().slice(0, 10);
-    let maxDate = today;
+    let maxDate = '';
     if (Array.isArray(transactions)) {
       for (let i = 0; i < transactions.length; i++) {
         const entry = transactions[i];
         const t = entry && (entry.tx || entry);
+        if (!t || t.isDeleted) continue;
         const d = t && typeof t.date === 'string' ? t.date.slice(0, 10) : '';
         if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d > maxDate) {
           maxDate = d;
         }
       }
     }
-    return maxDate;
+    return maxDate || new Date().toISOString().slice(0, 10);
   }
 
   const Recurring = {
@@ -115,7 +115,7 @@
           if (!entry) continue;
           // Support pre-indexed { tx, text } entries or raw transaction objects
           const t = entry.tx || entry;
-          if (Number(t.amount) >= 0 || t.isInternal) continue;
+          if (!t || t.isDeleted || Number(t.amount) >= 0 || t.isInternal) continue;
           const text = entry.text !== undefined
             ? entry.text
             : `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase();
@@ -208,7 +208,7 @@
       const rates = (global.PFD && global.PFD.state && global.PFD.state.exchangeRates) || null;
 
       for (const tx of txList) {
-        if (!tx || tx.isInternal || Number(tx.amount) >= 0) continue;
+        if (!tx || tx.isDeleted || tx.isInternal || Number(tx.amount) >= 0) continue;
         const rawAbs = Math.abs(Number(tx.amount) || 0);
         const txCurr = tx.currency || 'CZK';
         const absAmt = (txCurr !== 'CZK' && Models && typeof Models.convertCurrency === 'function')
@@ -272,7 +272,7 @@
           amtCzk = Models.convertCurrency(amt, curr, 'CZK', rates);
         }
 
-        if (typeof tx.date === 'string' && tx.date.length >= 7) {
+        if (typeof tx.date === 'string' && /^\d{4}-(0[1-9]|1[0-2])/.test(tx.date)) {
           const ym = tx.date.slice(0, 7);
           const entry = monthlyTotals.get(ym) || { total: 0, count: 0 };
           entry.total += amtCzk;
@@ -297,7 +297,13 @@
 
       const maxWindow = typeof rollingMonths === 'number' && rollingMonths > 0 ? Math.floor(rollingMonths) : 6;
       const sortedMonths = Array.from(monthlyTotals.keys()).sort((a, b) => b.localeCompare(a));
-      const windowMonths = sortedMonths.slice(0, maxWindow);
+      const [latestYear, latestMonth] = sortedMonths[0].split('-').map(Number);
+      const latestMonthIdx = latestYear * 12 + (latestMonth - 1);
+      const windowMonths = sortedMonths.filter(ym => {
+        const [y, m] = ym.split('-').map(Number);
+        const idx = y * 12 + (m - 1);
+        return (latestMonthIdx - idx) < maxWindow;
+      });
 
       let totalSalary = 0;
       let txCount = 0;
@@ -349,6 +355,10 @@
         activeCurrency = activeCurrencyOrRates;
       } else if (activeCurrencyOrRates && typeof activeCurrencyOrRates === 'object') {
         rates = activeCurrencyOrRates;
+      }
+      activeCurrency = String(activeCurrency || 'CZK').trim().toUpperCase() || 'CZK';
+      if (!rates && recurringState && !Array.isArray(recurringState) && recurringState.exchangeRates) {
+        rates = recurringState.exchangeRates;
       }
 
       // 1. Resolve items array and base take-home pay
@@ -501,7 +511,7 @@
       const nonInternalDebits = [];
       for (let i = 0; i < transactions.length; i++) {
         const t = transactions[i];
-        if (!t || t.amount >= 0 || t.isInternal) continue;
+        if (!t || t.isDeleted || t.amount >= 0 || t.isInternal) continue;
         nonInternalDebits.push({
           tx: t,
           text: `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase(),
@@ -660,7 +670,13 @@
         if (isDismissed(cDef.id)) continue;
 
         // Skip if already tracked in recurring budget
-        const alreadyTracked = items.some(r => r.name.toLowerCase().includes(cDef.match));
+        const merchantLower = String(cDef.merchant || '').toLowerCase();
+        const alreadyTracked = items.some(r => {
+          if (!r) return false;
+          const nameLower = String(r.name || '').toLowerCase();
+          if (!nameLower) return false;
+          return nameLower.includes(cDef.match) || (merchantLower && nameLower.includes(merchantLower));
+        });
         if (alreadyTracked) continue;
 
         // Look for matching debit transactions (O(N) without sorting)
@@ -720,15 +736,25 @@
       if (!sug) return state;
 
       // 1. Perform recurring modification
+      if (!Array.isArray(state.recurring)) {
+        state.recurring = [];
+      }
       if (sug.action === 'update' || sug.action === 'activate') {
-        const item = state.recurring.find(r => r.id === sug.targetItemId);
+        const item = state.recurring.find(r => r && r.id === sug.targetItemId);
         if (item) {
           const prevAmt = item.amount;
-          item.amount = sug.suggestedAmount;
+          const itemCurr = String(item.currency || 'CZK').trim().toUpperCase();
+          const sugCurr = String(sug.currency || itemCurr).trim().toUpperCase();
+          const Models = (global.PFD && global.PFD.Models) || null;
+          let resolvedAmount = sug.suggestedAmount;
+          if (sugCurr !== itemCurr && Models && typeof Models.convertCurrency === 'function') {
+            resolvedAmount = Math.round(Models.convertCurrency(Number(sug.suggestedAmount) || 0, sugCurr, itemCurr, state.exchangeRates) * 100) / 100;
+          }
+          item.amount = resolvedAmount;
           item.active = true;
           item.aiCsvDerived = true;
           item.aiCsvAction = 'adjusted';
-          item.aiCsvExplanation = sug.reason || `Adjusted from ${prevAmt} to ${sug.suggestedAmount} ${item.currency || 'CZK'} based on recurring CSV transaction analysis.`;
+          item.aiCsvExplanation = sug.reason || `Adjusted from ${prevAmt} to ${resolvedAmount} ${itemCurr} based on recurring CSV transaction analysis.`;
           if (sug.notes) item.notes = sug.notes;
         }
       } else if (sug.action === 'add') {
@@ -987,7 +1013,7 @@
         let count = 0;
         const months = new Set();
         for (const t of txList) {
-          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          if (!t || t.isDeleted || t.isInternal || Number(t.amount) >= 0) continue;
           if (String(t.category || '').toLowerCase() === 'groceries') {
             count++;
             if (typeof t.date === 'string' && t.date.length >= 7) months.add(t.date.slice(0, 7));
@@ -1004,7 +1030,7 @@
         let count = 0;
         const months = new Set();
         for (const t of txList) {
-          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          if (!t || t.isDeleted || t.isInternal || Number(t.amount) >= 0) continue;
           if (String(t.category || '').toLowerCase() === 'housing') {
             const txt = `${t.description || ''} ${t.merchant || ''} ${t.notes || ''}`.toLowerCase();
             if (!txt.includes('rent') && !txt.includes('nájem') && !txt.includes('najem')) {
@@ -1024,7 +1050,7 @@
         let count = 0;
         const months = new Set();
         for (const t of txList) {
-          if (!t || t.isInternal || Number(t.amount) >= 0) continue;
+          if (!t || t.isDeleted || t.isInternal || Number(t.amount) >= 0) continue;
           const cat = String(t.category || '').toLowerCase();
           if (cat === 'transport & mobility' || cat === 'transportation') {
             count++;

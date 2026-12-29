@@ -91,7 +91,7 @@
       const cpName = norm(tx.counterpartyName);
       const desc = norm(tx.description);
       const notes = norm(tx.notes || tx.note);
-      const isReimbOrRefund = /\b(expense|expenses|refund|bonus|odměna|odmena|vrácení|vraceni|návrat|navrat|reklamace)\b/i.test(`${desc} ${notes}`);
+      const isReimbOrRefund = /(?<![\p{L}\p{N}_])(expense|expenses|refund|bonus|odměna|odmena|vrácení|vraceni|návrat|navrat|reklamace)(?![\p{L}\p{N}_])/iu.test(`${desc} ${notes}`);
       const subScope = isReimbOrRefund ? ':reimb' : '';
 
       const keys = [];
@@ -167,6 +167,39 @@
     },
 
     /**
+     * Split raw CSV text into logical records while preserving embedded newlines inside quoted fields (RFC 4180).
+     * @param {string} text
+     * @returns {string[]}
+     */
+    splitCSVRecords(text) {
+      if (!text || typeof text !== 'string') return [];
+      const records = [];
+      let current = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === '"') {
+          if (inQuotes && text[i + 1] === '"') {
+            current += '""';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+            current += ch;
+          }
+        } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+          if (ch === '\r' && text[i + 1] === '\n') i++;
+          if (current.trim().length > 0) records.push(current);
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      if (current.trim().length > 0) records.push(current);
+      return records;
+    },
+
+    /**
      * Parse a CSV string into standardized transaction objects.
      * @param {string} csvText - Raw CSV text
      * @param {string} [fileName] - Optional filename for account detection fallback
@@ -185,8 +218,8 @@
         cleanText = cleanText.slice(1);
       }
 
-      // 2. Split lines
-      const rawLines = cleanText.split(/\r?\n/).filter(line => line.trim().length > 0);
+      // 2. Split records respecting RFC 4180 quoted embedded newlines
+      const rawLines = this.splitCSVRecords(cleanText);
       if (rawLines.length === 0) {
         return { transactions: [], duplicatesCount: 0, internalCount: 0 };
       }
@@ -285,30 +318,43 @@
       }
       result.push(current);
 
-      return result.map(cell => {
-        let trimmed = cell.trim();
-        if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-          trimmed = trimmed.slice(1, -1).replace(/""/g, '"');
-        }
-        return trimmed;
-      });
+      return result.map(cell => cell.trim());
     },
 
     /**
-     * Convert European comma decimal string to signed float.
-     * @param {string|number} val - e.g. "-123,45", "1 234,56", -123.45
+     * Convert European or international numeric string to signed float.
+     * Supports "1 234,56", "1.234,56", "1,234.56", "-123,45", "-1,234,567.89".
+     * @param {string|number} val
      * @returns {number}
      */
     parseAmount(val) {
       if (val === null || val === undefined || val === '') return 0;
-      if (typeof val === 'number') return isNaN(val) ? 0 : val;
-      const clean = String(val).replace(/\s+/g, '').replace(',', '.');
+      if (typeof val === 'number') return isNaN(val) ? 0 : (Object.is(val, -0) ? 0 : val);
+      let clean = String(val).trim().replace(/\s+/g, '');
+      if (!clean) return 0;
+      const hasComma = clean.includes(',');
+      const hasDot = clean.includes('.');
+      if (hasComma && hasDot) {
+        if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) {
+          clean = clean.replace(/\./g, '').replace(',', '.');
+        } else {
+          clean = clean.replace(/,/g, '');
+        }
+      } else if (hasComma) {
+        if (/^-?0,\d+$/.test(clean) || /^-?\d+,\d{1,2}$/.test(clean) || (!/^-?\d{1,3}(,\d{3})+$/.test(clean) && /^-?\d+,\d+$/.test(clean))) {
+          clean = clean.replace(',', '.');
+        } else {
+          clean = clean.replace(/,/g, '');
+        }
+      }
       const num = parseFloat(clean);
-      return isNaN(num) ? 0 : num;
+      if (isNaN(num)) return 0;
+      return Object.is(num, -0) ? 0 : num;
     },
 
     /**
      * Normalize date string to ISO YYYY-MM-DD.
+     * Validates calendar existence (rejects impossible dates such as 31.02.2025 or 32.13.2025).
      * Handles:
      * - "15.01.2025"
      * - "15.01.2025 09:30"
@@ -317,7 +363,7 @@
      * - "6. 1. 2025"
      * - "2025-01-15"
      * @param {string} dateStr
-     * @returns {string} ISO YYYY-MM-DD
+     * @returns {string} ISO YYYY-MM-DD or '' if invalid
      */
     normalizeDate(dateStr) {
       if (!dateStr || typeof dateStr !== 'string') return '';
@@ -327,9 +373,19 @@
       // Strip spaces around dots: "15. 01. 2025" -> "15.01.2025"
       const condensed = str.replace(/\s*\.\s*/g, '.').replace(/\s+/g, '');
 
+      const isValidCalendarDate = (y, m, d) => {
+        if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+        const dt = new Date(Date.UTC(y, m - 1, d));
+        return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+      };
+
       // Match DD.MM.YYYY or D.M.YYYY
       const m = condensed.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
       if (m) {
+        const dayNum = parseInt(m[1], 10);
+        const monthNum = parseInt(m[2], 10);
+        const yearNum = parseInt(m[3], 10);
+        if (!isValidCalendarDate(yearNum, monthNum, dayNum)) return '';
         const day = m[1].padStart(2, '0');
         const month = m[2].padStart(2, '0');
         const year = m[3];
@@ -337,7 +393,12 @@
       }
 
       // Check if already ISO format
-      if (/^\d{4}-\d{2}-\d{2}$/.test(condensed)) {
+      const isoMatch = condensed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (isoMatch) {
+        const yearNum = parseInt(isoMatch[1], 10);
+        const monthNum = parseInt(isoMatch[2], 10);
+        const dayNum = parseInt(isoMatch[3], 10);
+        if (!isValidCalendarDate(yearNum, monthNum, dayNum)) return '';
         return condensed;
       }
 
@@ -380,27 +441,29 @@
      */
     buildTransaction(row, accountType, batchOccurrences, existingOccurrences, customRules = null) {
       if (accountType === 'credit') {
-        const accountNumber = row['Číslo kreditní karty'] || 'Credit Card';
+        const accountNumber = (row['Číslo kreditní karty'] || row['Credit Card'] || row['Card'] || row['Account'] || row['Account Number'] || 'Credit Card').trim();
         const accountName = 'Credit Card';
-        const rawDate = row['Datum transakce'] || '';
+        const rawDate = row['Datum transakce'] || row['Datum provedení'] || row['Date'] || row['Transaction Date'] || row['Booking Date'] || '';
         const date = this.normalizeDate(rawDate);
         const displayDate = this.formatDisplayDate(date);
-        const amount = this.parseAmount(row['Zaúčtovaná částka']);
-        const currency = row['Měna zaúčtování'] || 'CZK';
+        const rawAmt = row['Zaúčtovaná částka'] !== undefined ? row['Zaúčtovaná částka'] : (row['Amount'] !== undefined ? row['Amount'] : row['Value']);
+        const amount = this.parseAmount(rawAmt);
+        const currency = (row['Měna zaúčtování'] || row['Currency'] || 'CZK').trim();
 
         const originalAmount = row['Původní částka'] ? this.parseAmount(row['Původní částka']) : null;
         const originalCurrency = row['Původní měna'] || null;
 
-        const rawMerchant = (row['Název Obchodníka'] || row['Název obchodníka'] || '').trim();
-        const description = (row['Popis/Místo transakce'] || '').trim();
-        const rawTxType = row['Typ transakce'] || '';
-        const notes = (row['Vlastní poznámka'] || '').trim();
-        const city = (row['Město'] || '').trim();
+        const rawMerchant = (row['Název Obchodníka'] || row['Název obchodníka'] || row['Merchant'] || row['Payee'] || '').trim();
+        const description = (row['Popis/Místo transakce'] || row['Description'] || row['Memo'] || row['Narrative'] || '').trim();
+        const rawTxType = (row['Typ transakce'] || row['Type'] || '').trim();
+        const notes = (row['Vlastní poznámka'] || row['Notes'] || row['Note'] || '').trim();
+        const city = (row['Město'] || row['City'] || '').trim();
 
         // Multiset deduplication key
-        // Base signature includes account, date, amount, and sanitized description
-        const cleanDesc = description.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
-        const baseSig = `${accountNumber}_${date}_${amount.toFixed(2)}_${cleanDesc}`;
+        // Base signature includes account, date, amount, and sanitized description/merchant
+        const cleanDesc = (description || rawMerchant).replace(/[^a-zA-Z0-9]/g, '_').substring(0, 50);
+        const cleanMerch = description && rawMerchant ? `_${rawMerchant.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 30)}` : '';
+        const baseSig = `${accountNumber}_${date}_${amount.toFixed(2)}_${cleanDesc}${cleanMerch}`;
         
         const occ = batchOccurrences.get(baseSig) || 0;
         batchOccurrences.set(baseSig, occ + 1);
@@ -584,23 +647,30 @@
       const noteLower = (tx.notes || '').toLowerCase();
       const descLower = (tx.description || '').toLowerCase();
       const msgLower = (row['Zpráva'] || '').toLowerCase();
+      const rawTypeLower = (tx.rawTxType || '').toLowerCase();
       const combined = `${noteLower} ${descLower} ${msgLower}`;
 
       // 1. Own-account / internal transfer keywords (English + optional Central-European bank presets)
       if (combined.includes('internal transfer') ||
-          combined.includes('own account') ||
+          /\bown account\b/.test(combined) ||
           combined.includes('převod mezi vlastními účty') ||
+          combined.includes('prevod mezi vlastnimi ucty') ||
           combined.includes('vlastní účet') ||
-          combined.includes('vlastni ucet')) {
+          combined.includes('vlastni ucet') ||
+          combined.includes('vlastními účty') ||
+          combined.includes('vlastnimi ucty')) {
         return true;
       }
 
       // 2. Credit Card payoffs from checking or in credit card statement
       if (tx.accountType === 'credit') {
-        if (tx.rawTxType === 'Splátka klienta' ||
-            tx.description.includes('Splátka klienta') ||
-            descLower.includes('card payment') ||
-            descLower.includes('credit card payoff')) {
+        if (rawTypeLower === 'splátka klienta' ||
+            rawTypeLower === 'splatka klienta' ||
+            descLower.includes('splátka klienta') ||
+            descLower.includes('splatka klienta') ||
+            descLower.includes('credit card payoff') ||
+            descLower.includes('credit card payment') ||
+            /^\s*card payment\s*$/.test(descLower)) {
           return true;
         }
       } else if (combined.includes('splátka kreditní karty') ||
@@ -809,8 +879,8 @@
           str = str.replace(/,/g, '');
         }
       } else if (hasComma) {
-        // Single comma with 1-4 digits after -> decimal separator; otherwise thousands separator
-        if (/^-?\d+,\d{1,4}$/.test(str)) {
+        // Leading zero (e.g. "0,12345"), 1-4 decimal digits, or single comma not matching thousands grouping -> decimal separator
+        if (/^-?0,\d+$/.test(str) || /^-?\d+,\d{1,4}$/.test(str) || (!/^-?\d{1,3}(,\d{3})+$/.test(str) && /^-?\d+,\d+$/.test(str))) {
           str = str.replace(',', '.');
         } else {
           str = str.replace(/,/g, '');
@@ -829,7 +899,7 @@
     detectCSVType(csvText, fileName = '') {
       if (!csvText || typeof csvText !== 'string') return 'transactions';
       let cleanText = csvText.charCodeAt(0) === 0xFEFF ? csvText.slice(1) : csvText;
-      const rawLines = cleanText.split(/\r?\n/).filter(l => l.trim().length > 0);
+      const rawLines = this.splitCSVRecords(cleanText);
       if (rawLines.length === 0) return 'transactions';
 
       // 1. IBKR Activity Statement multi-section format
@@ -870,7 +940,7 @@
 
       // 4. Filename hint fallback with at least a symbol/ticker column
       const fnLower = String(fileName || '').toLowerCase();
-      if (hasSymbolCol && /\b(portfolio|holding|holdings|position|positions|ibkr|xtb|trading212|stocks|etf|rsu)\b/.test(fnLower)) {
+      if (hasSymbolCol && /(?:^|[^a-z0-9])(portfolio|holding|holdings|position|positions|ibkr|xtb|trading212|stocks|etf|rsu)(?:$|[^a-z0-9])/.test(fnLower)) {
         return 'portfolio';
       }
 
@@ -890,7 +960,7 @@
       }
 
       let cleanText = csvText.charCodeAt(0) === 0xFEFF ? csvText.slice(1) : csvText;
-      const rawLines = cleanText.split(/\r?\n/).filter(l => l.trim().length > 0);
+      const rawLines = this.splitCSVRecords(cleanText);
       if (rawLines.length === 0) {
         return { holdings: [], portfolioType: 'Brokerage', accountLabel: 'Main Portfolio', skippedRows: 0 };
       }
@@ -946,18 +1016,20 @@
             continue;
           }
 
+          const rawCurr = idxCurr !== -1 ? String(cells[idxCurr] || 'EUR').trim() : 'EUR';
+          const rawCurrUpper = rawCurr.toUpperCase();
+          const priceCurrency = (rawCurrUpper === 'GBX' || rawCurr === 'GBp') ? 'GBp' : (rawCurrUpper || 'EUR');
+          const currency = priceCurrency === 'GBp' ? 'GBP' : priceCurrency;
+
           let lastPrice = idxClose !== -1 ? this.parsePortfolioNumber(cells[idxClose]) : NaN;
           const marketVal = idxValue !== -1 ? this.parsePortfolioNumber(cells[idxValue]) : NaN;
           if ((isNaN(lastPrice) || lastPrice <= 0) && !isNaN(marketVal) && marketVal > 0) {
-            lastPrice = marketVal / shares;
+            lastPrice = priceCurrency === 'GBp' ? (marketVal / shares) * 100 : (marketVal / shares);
           }
           if (isNaN(lastPrice) || lastPrice < 0) lastPrice = 0;
 
           const costBasisRaw = idxCostBasis !== -1 ? this.parsePortfolioNumber(cells[idxCostBasis]) : NaN;
           const avgPriceRaw = idxCostPrice !== -1 ? this.parsePortfolioNumber(cells[idxCostPrice]) : NaN;
-          const rawCurr = idxCurr !== -1 ? String(cells[idxCurr] || 'EUR').trim() : 'EUR';
-          const priceCurrency = rawCurr === 'GBX' || rawCurr === 'GBp' ? 'GBp' : (rawCurr.toUpperCase() || 'EUR');
-          const currency = priceCurrency === 'GBp' ? 'GBP' : priceCurrency;
           const accLabel = (idxAcc !== -1 && cells[idxAcc]) ? String(cells[idxAcc]).trim() : defaultAccountLabel;
 
           holdings.push({
@@ -980,28 +1052,35 @@
       const delim = this.detectDelimiter(rawLines[0]);
       const headers = this.parseLine(rawLines[0], delim).map(h => h.toLowerCase().trim());
 
-      const matchCol = (candidates) => {
+      const matchCol = (candidates, exclude = new Set()) => {
         for (const c of candidates) {
-          const exact = headers.indexOf(c);
+          const exact = headers.findIndex((h, i) => !exclude.has(i) && h === c);
           if (exact !== -1) return exact;
         }
         for (const c of candidates) {
-          const partial = headers.findIndex(h => h.includes(c));
+          const partial = headers.findIndex((h, i) => !exclude.has(i) && h.includes(c));
           if (partial !== -1) return partial;
         }
         return -1;
       };
 
-      const idxSym = matchCol(['symbol', 'ticker', 'financial instrument', 'instrument', 'isin', 'product']);
-      const idxName = matchCol(['security name', 'description', 'name', 'product', 'instrument name', 'company']);
-      const idxQty = matchCol(['shares', 'quantity', 'position', 'units', 'qty', 'amount']);
-      const idxPrice = matchCol(['last price', 'close price', 'mark price', 'closing', 'current price', 'market price', 'price']);
-      const idxCurr = matchCol(['price currency', 'currency', 'curr', 'ccy', 'local currency']);
-      const idxCostBasis = matchCol(['cost basis', 'total cost', 'book cost', 'invested']);
-      const idxAvgPrice = matchCol(['avg price', 'average price', 'cost price', 'buy price', 'open price']);
-      const idxMarketVal = matchCol(['market value', 'local value', 'value in eur', 'value in czk', 'value in usd', 'value']);
-      const idxPortfolio = matchCol(['portfolio type', 'portfolio', 'broker', 'platform', 'institution']);
-      const idxAccount = matchCol(['account name', 'account', 'subaccount', 'clientaccountid']);
+      const claimed = new Set();
+      const claim = (candidates) => {
+        const idx = matchCol(candidates, claimed);
+        if (idx !== -1) claimed.add(idx);
+        return idx;
+      };
+
+      const idxSym = claim(['symbol', 'ticker', 'financial instrument', 'instrument', 'isin', 'product']);
+      const idxPortfolio = claim(['portfolio type', 'portfolio', 'broker', 'platform', 'institution']);
+      const idxAccount = claim(['account name', 'account', 'subaccount', 'clientaccountid']);
+      const idxName = claim(['security name', 'description', 'name', 'product', 'instrument name', 'company']);
+      const idxQty = claim(['shares', 'quantity', 'position', 'units', 'qty', 'amount']);
+      const idxCostBasis = claim(['cost basis', 'total cost', 'book cost', 'invested']);
+      const idxAvgPrice = claim(['avg price', 'average price', 'cost price', 'buy price', 'open price']);
+      const idxCurr = claim(['price currency', 'currency', 'curr', 'ccy', 'local currency']);
+      const idxPrice = claim(['last price', 'close price', 'mark price', 'closing', 'current price', 'market price', 'price']);
+      const idxMarketVal = claim(['market value', 'local value', 'value in eur', 'value in czk', 'value in usd', 'value']);
 
       for (let i = 1; i < rawLines.length; i++) {
         const cells = this.parseLine(rawLines[i], delim);
@@ -1019,17 +1098,11 @@
           continue;
         }
 
-        let lastPrice = idxPrice !== -1 ? this.parsePortfolioNumber(cells[idxPrice]) : NaN;
-        const marketVal = idxMarketVal !== -1 ? this.parsePortfolioNumber(cells[idxMarketVal]) : NaN;
-        if ((isNaN(lastPrice) || lastPrice <= 0) && !isNaN(marketVal) && marketVal > 0) {
-          lastPrice = marketVal / shares;
-        }
-        if (isNaN(lastPrice) || lastPrice < 0) lastPrice = 0;
-
         const rawCurr = idxCurr !== -1 ? String(cells[idxCurr] || '').trim() : '';
         let priceCurrency = 'EUR';
         if (rawCurr) {
-          priceCurrency = (rawCurr === 'GBX' || rawCurr === 'GBp') ? 'GBp' : rawCurr.toUpperCase();
+          const rawCurrUpper = rawCurr.toUpperCase();
+          priceCurrency = (rawCurrUpper === 'GBX' || rawCurr === 'GBp') ? 'GBp' : rawCurrUpper;
         } else if (idxMarketVal !== -1 && headers[idxMarketVal].includes('usd')) {
           priceCurrency = 'USD';
         } else if (idxMarketVal !== -1 && headers[idxMarketVal].includes('czk')) {
@@ -1038,6 +1111,13 @@
           priceCurrency = 'GBP';
         }
         const currency = priceCurrency === 'GBp' ? 'GBP' : priceCurrency;
+
+        let lastPrice = idxPrice !== -1 ? this.parsePortfolioNumber(cells[idxPrice]) : NaN;
+        const marketVal = idxMarketVal !== -1 ? this.parsePortfolioNumber(cells[idxMarketVal]) : NaN;
+        if ((isNaN(lastPrice) || lastPrice <= 0) && !isNaN(marketVal) && marketVal > 0) {
+          lastPrice = priceCurrency === 'GBp' ? (marketVal / shares) * 100 : (marketVal / shares);
+        }
+        if (isNaN(lastPrice) || lastPrice < 0) lastPrice = 0;
 
         const costBasisRaw = idxCostBasis !== -1 ? this.parsePortfolioNumber(cells[idxCostBasis]) : NaN;
         const avgPriceRaw = idxAvgPrice !== -1 ? this.parsePortfolioNumber(cells[idxAvgPrice]) : NaN;

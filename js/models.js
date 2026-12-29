@@ -82,11 +82,24 @@
   const CURRENCY_META_MAP = {};
   MAJOR_CURRENCIES.forEach(c => { CURRENCY_META_MAP[c.code] = c; });
 
-  // Fast cache for getRates() to avoid cloning the 27-key DEFAULT_RATES object on every convertCurrency call
+  // Fast cache for getRates() to avoid recomputing merged rates on identical customRates inputs
   let _cachedRatesRef = null;
   let _cachedRatesSig = '';
   let _cachedRatesResult = null;
-  const _defaultRatesSnapshot = Object.assign({}, DEFAULT_RATES);
+  const DANGEROUS_RATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+  function normalizeCurrencyCode(code) {
+    if (typeof code !== 'string') return '';
+    const trimmed = code.trim();
+    if (!trimmed) return '';
+    return trimmed === 'GBp' ? 'GBp' : trimmed.toUpperCase();
+  }
+
+  function parsePositiveFinite(value) {
+    if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? num : null;
+  }
 
   const Models = {
     DEFAULT_RATES,
@@ -99,43 +112,66 @@
      * @returns {Object} Rates dictionary
      */
     getRates(customRates = {}) {
-      if (!customRates || typeof customRates !== 'object') {
-        return _defaultRatesSnapshot;
+      if (!customRates || typeof customRates !== 'object' || Array.isArray(customRates)) {
+        return Object.assign({}, DEFAULT_RATES);
       }
       const keys = Object.keys(customRates);
       if (keys.length === 0) {
-        return _defaultRatesSnapshot;
+        return Object.assign({}, DEFAULT_RATES);
       }
-      const sig = `${keys.length}|${customRates.EUR}|${customRates.USD}|${customRates.GBP}|${customRates.GBp}|${customRates.CZK_EUR}|${customRates.CZK_USD}|${customRates.CZK_GBP}|${customRates.CHF}|${customRates.PLN}|${customRates.lastUpdated}`;
+      let sig = String(keys.length);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        sig += `|${k}:${customRates[k]}`;
+      }
       if (customRates === _cachedRatesRef && sig === _cachedRatesSig && _cachedRatesResult) {
-        return _cachedRatesResult;
+        return Object.assign({}, _cachedRatesResult);
       }
       const merged = Object.assign({}, DEFAULT_RATES);
       for (let i = 0; i < keys.length; i++) {
         const k = keys[i];
-        if (k === 'lastUpdated' || k === 'source' || k === 'CZK_EUR' || k === 'CZK_USD' || k === 'CZK_GBP') continue;
-        const num = Number(customRates[k]);
-        if (num > 0 && Number.isFinite(num)) {
+        if (
+          DANGEROUS_RATE_KEYS.has(k) ||
+          k === 'CZK' ||
+          k === 'lastUpdated' ||
+          k === 'source' ||
+          k === 'CZK_EUR' ||
+          k === 'CZK_USD' ||
+          k === 'CZK_GBP' ||
+          k === 'EUR' ||
+          k === 'USD' ||
+          k === 'GBP' ||
+          k === 'GBp'
+        ) {
+          continue;
+        }
+        const num = parsePositiveFinite(customRates[k]);
+        if (num !== null) {
           merged[k] = num;
         }
       }
-      if (customRates.CZK_EUR || customRates.EUR) {
-        merged.EUR = Number(customRates.CZK_EUR || customRates.EUR);
+      const eurOverride = parsePositiveFinite(customRates.CZK_EUR) ?? parsePositiveFinite(customRates.EUR);
+      if (eurOverride !== null) {
+        merged.EUR = eurOverride;
       }
-      if (customRates.CZK_USD || customRates.USD) {
-        merged.USD = Number(customRates.CZK_USD || customRates.USD);
+      const usdOverride = parsePositiveFinite(customRates.CZK_USD) ?? parsePositiveFinite(customRates.USD);
+      if (usdOverride !== null) {
+        merged.USD = usdOverride;
       }
-      if (customRates.CZK_GBP || customRates.GBP) {
-        merged.GBP = Number(customRates.CZK_GBP || customRates.GBP);
+      const gbpOverride = parsePositiveFinite(customRates.CZK_GBP) ?? parsePositiveFinite(customRates.GBP);
+      if (gbpOverride !== null) {
+        merged.GBP = gbpOverride;
         merged.GBp = merged.GBP / 100.0;
       }
-      if (customRates.GBp) {
-        merged.GBp = Number(customRates.GBp);
+      const gbpPenceOverride = parsePositiveFinite(customRates.GBp);
+      if (gbpPenceOverride !== null) {
+        merged.GBp = gbpPenceOverride;
       }
+      merged.CZK = 1.0;
       _cachedRatesRef = customRates;
       _cachedRatesSig = sig;
       _cachedRatesResult = merged;
-      return merged;
+      return Object.assign({}, merged);
     },
 
     /**
@@ -145,15 +181,30 @@
      * @returns {Object|null} Normalized rates object in CZK per 1 foreign unit
      */
     parseFrankfurterRates(data) {
-      if (!data || typeof data !== 'object') return null;
-      const isFrankfurterBaseCzk = data.base === 'CZK' && data.rates && typeof data.rates === 'object';
-      const raw = data.rates && typeof data.rates === 'object' ? data.rates : data;
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+      const hasRatesObj = Boolean(data.rates && typeof data.rates === 'object' && !Array.isArray(data.rates));
+      const baseCode = typeof data.base === 'string' ? data.base.trim().toUpperCase() : null;
+      const isFrankfurterBaseCzk = baseCode === 'CZK' && hasRatesObj;
+      const isOtherBase = Boolean(baseCode && baseCode !== 'CZK');
+
+      let baseInCzk = null;
+      if (isOtherBase) {
+        if (!hasRatesObj) return null;
+        baseInCzk = parsePositiveFinite(data.rates.CZK);
+        if (baseInCzk === null) return null;
+      }
+
+      const raw = hasRatesObj ? data.rates : data;
 
       const parseVal = (v, code) => {
-        const num = Number(v);
-        if (!num || isNaN(num) || num <= 0) return null;
+        const num = parsePositiveFinite(v);
+        if (num === null) return null;
         if (isFrankfurterBaseCzk) {
           return Math.round((1.0 / num) * 100000) / 100000;
+        }
+        if (isOtherBase) {
+          if (code === 'CZK') return 1.0;
+          return Math.round((baseInCzk / num) * 100000) / 100000;
         }
         // Heuristic for legacy direct-map calls without base:'CZK'
         if ((code === 'EUR' || code === 'USD' || code === 'GBP' || code === 'CHF') && num < 1) {
@@ -163,14 +214,36 @@
       };
 
       const result = Object.assign({}, DEFAULT_RATES);
+      let validRateCount = 0;
+
+      if (isOtherBase && baseCode && !DANGEROUS_RATE_KEYS.has(baseCode)) {
+        result[baseCode] = Math.round(baseInCzk * 100000) / 100000;
+        validRateCount++;
+      }
+
       Object.keys(raw).forEach(code => {
-        if (code === 'lastUpdated' || code === 'source' || code === 'date' || code === 'base') return;
+        if (
+          DANGEROUS_RATE_KEYS.has(code) ||
+          code === 'lastUpdated' ||
+          code === 'source' ||
+          code === 'date' ||
+          code === 'base' ||
+          code === 'amount'
+        ) {
+          return;
+        }
         const cleanCode = code.replace(/^CZK_/, '');
+        if (!cleanCode || DANGEROUS_RATE_KEYS.has(cleanCode)) return;
         const parsed = parseVal(raw[code], cleanCode);
-        if (parsed && parsed > 0) {
+        if (parsed !== null && parsed > 0 && Number.isFinite(parsed)) {
           result[cleanCode] = parsed;
+          validRateCount++;
         }
       });
+
+      if (validRateCount === 0) {
+        return null;
+      }
 
       result.EUR = result.EUR || DEFAULT_RATES.EUR;
       result.USD = result.USD || DEFAULT_RATES.USD;
@@ -208,9 +281,10 @@
 
       // Skip if already updated today unless forced
       if (!options.force && lastUpdated === today) {
+        const cachedSource = (options.currentRates && options.currentRates.source) || existingRates.source || 'Cached';
         return {
           updated: false,
-          rates: Object.assign({}, existingRates, { lastUpdated, source: existingRates.source || 'Cached' }),
+          rates: Object.assign({}, existingRates, { lastUpdated, source: cachedSource }),
           lastUpdated,
           source: 'cache'
         };
@@ -283,26 +357,35 @@
      * @returns {number} Converted amount
      */
     convertCurrency(amount, fromCurrency = 'CZK', toCurrency = 'CZK', customRates = null) {
-      if (typeof amount !== 'number' || isNaN(amount)) return 0;
-      if (!fromCurrency || !toCurrency || fromCurrency === toCurrency) {
+      if (typeof amount !== 'number' || !Number.isFinite(amount)) return 0;
+      if (!fromCurrency || !toCurrency || typeof fromCurrency !== 'string' || typeof toCurrency !== 'string') {
+        return amount;
+      }
+
+      const from = normalizeCurrencyCode(fromCurrency);
+      const to = normalizeCurrencyCode(toCurrency);
+      if (!from || !to || from === to) {
         return amount;
       }
 
       const rates = this.getRates(customRates);
-      const from = fromCurrency.trim();
-      const to = toCurrency.trim();
+      const getOwnRate = (code) => {
+        if (!Object.prototype.hasOwnProperty.call(rates, code)) return null;
+        const r = rates[code];
+        return (typeof r === 'number' && Number.isFinite(r) && r > 0) ? r : null;
+      };
 
       // Step 1: Convert amount to base CZK
       let czkAmount = 0;
       if (from === 'CZK') {
         czkAmount = amount;
       } else if (from === 'GBp') {
-        // 100 GBp = 1 GBP
-        const rateGBP = rates.GBP || 29.5;
-        czkAmount = (amount / 100.0) * rateGBP;
+        // Prefer explicit GBp rate if present; otherwise 100 GBp = 1 GBP
+        const rateGBp = getOwnRate('GBp') || ((getOwnRate('GBP') || 29.5) / 100.0);
+        czkAmount = amount * rateGBp;
       } else {
-        const rate = rates[from];
-        if (!rate || rate <= 0) {
+        const rate = getOwnRate(from);
+        if (rate === null) {
           console.warn(`Unknown exchange rate for currency: ${from}. Defaulting 1:1.`);
           czkAmount = amount;
         } else {
@@ -314,11 +397,11 @@
       if (to === 'CZK') {
         return czkAmount;
       } else if (to === 'GBp') {
-        const rateGBP = rates.GBP || 29.5;
-        return (czkAmount / rateGBP) * 100.0;
+        const rateGBp = getOwnRate('GBp') || ((getOwnRate('GBP') || 29.5) / 100.0);
+        return czkAmount / rateGBp;
       } else {
-        const rate = rates[to];
-        if (!rate || rate <= 0) {
+        const rate = getOwnRate(to);
+        if (rate === null) {
           console.warn(`Unknown exchange rate for currency: ${to}. Defaulting 1:1.`);
           return czkAmount;
         }
@@ -341,38 +424,47 @@
 
       const shares = Number(holding.shares || holding.position || 0);
       const lastPrice = Number(holding.lastPrice || 0);
-      const priceCurrency = (holding.priceCurrency || holding.currency || 'CZK').trim();
-      const baseCurrency = (holding.currency || 'CZK').trim();
+      const priceCurrency = normalizeCurrencyCode(holding.priceCurrency || holding.currency || 'CZK') || 'CZK';
+      const hasExplicitCurrency = typeof holding.currency === 'string' && holding.currency.trim().length > 0;
+      const baseCurrency = hasExplicitCurrency
+        ? (normalizeCurrencyCode(holding.currency) || 'CZK')
+        : (priceCurrency === 'GBp' ? 'GBP' : priceCurrency);
 
-      // Calculate market value in holding base currency
-      let marketValueInBase = 0;
-      if (holding.marketValue !== undefined && holding.marketValue !== null) {
-        marketValueInBase = Number(holding.marketValue);
+      // Calculate market value and track the currency it is denominated in
+      let marketValueRaw = 0;
+      let marketValueCurrency = baseCurrency;
+      if (holding.marketValue !== undefined && holding.marketValue !== null && holding.marketValue !== '') {
+        marketValueRaw = Number(holding.marketValue);
+        marketValueCurrency = baseCurrency;
+      } else if (priceCurrency === 'GBp') {
+        // LSE pence: market value in GBP = shares * (lastPrice / 100)
+        marketValueRaw = shares * (lastPrice / 100.0);
+        marketValueCurrency = 'GBP';
       } else {
-        if (priceCurrency === 'GBp') {
-          // LSE pence: market value in GBP = shares * (lastPrice / 100)
-          marketValueInBase = shares * (lastPrice / 100.0);
-        } else {
-          marketValueInBase = shares * lastPrice;
-        }
+        marketValueRaw = shares * lastPrice;
+        marketValueCurrency = priceCurrency;
       }
 
-      // Calculate cost basis in holding base currency
-      let costBasisInBase = 0;
-      if (holding.costBasis !== undefined && holding.costBasis !== null) {
-        costBasisInBase = Number(holding.costBasis);
-      } else if (holding.avgPrice !== undefined && holding.avgPrice !== null) {
+      // Calculate cost basis and track the currency it is denominated in
+      let costBasisRaw = 0;
+      let costBasisCurrency = baseCurrency;
+      if (holding.costBasis !== undefined && holding.costBasis !== null && holding.costBasis !== '') {
+        costBasisRaw = Number(holding.costBasis);
+        costBasisCurrency = baseCurrency;
+      } else if (holding.avgPrice !== undefined && holding.avgPrice !== null && holding.avgPrice !== '') {
         const avgPrice = Number(holding.avgPrice);
         if (priceCurrency === 'GBp') {
-          costBasisInBase = shares * (avgPrice / 100.0);
+          costBasisRaw = shares * (avgPrice / 100.0);
+          costBasisCurrency = 'GBP';
         } else {
-          costBasisInBase = shares * avgPrice;
+          costBasisRaw = shares * avgPrice;
+          costBasisCurrency = priceCurrency;
         }
       }
 
       // Convert to target currency
-      const marketValue = this.convertCurrency(marketValueInBase, baseCurrency, targetCurrency, customRates);
-      const costBasis = this.convertCurrency(costBasisInBase, baseCurrency, targetCurrency, customRates);
+      const marketValue = this.convertCurrency(marketValueRaw, marketValueCurrency, targetCurrency, customRates);
+      const costBasis = this.convertCurrency(costBasisRaw, costBasisCurrency, targetCurrency, customRates);
       const unrealizedPnL = marketValue - costBasis;
       const pnlPercent = costBasis > 0 ? (unrealizedPnL / costBasis) * 100.0 : 0;
 
@@ -396,7 +488,7 @@
      * @returns {Object} Comprehensive Net Worth summary
      */
     computeNetWorth(assets, ibkrHoldings = null, activeCurrency = 'CZK', customRates = null, options = null) {
-      const currency = (activeCurrency || 'CZK').toUpperCase();
+      const currency = normalizeCurrencyCode(activeCurrency || 'CZK') || 'CZK';
       const emptyResult = {
         total: 0,
         liquid: 0,
@@ -405,9 +497,18 @@
         realEstate: 0,
         ibkrMain: 0,
         ibkrSecondary: 0,
+        ibkrCustom: 0,
         liquidNonIbkr: 0,
         currency,
-        percentages: { liquid: 0, nonLiquid: 0, deposits: 0, realEstate: 0 }
+        percentages: {
+          liquid: 0,
+          nonLiquid: 0,
+          deposits: 0,
+          realEstate: 0,
+          ibkrMain: 0,
+          ibkrSecondary: 0,
+          ibkrCustom: 0
+        }
       };
 
       if (!assets || typeof assets !== 'object') {
@@ -420,7 +521,7 @@
 
       // Precompute all portfolio deltas in a single pass when transactions are provided
       const portfolioDeltas = (transactions && Assets && typeof Assets.computeAllPortfolioDeltas === 'function')
-        ? Assets.computeAllPortfolioDeltas(transactions)
+        ? Assets.computeAllPortfolioDeltas(transactions, null, effectiveRates)
         : null;
 
       // Resolve brokerage holdings container
@@ -462,10 +563,10 @@
       if (transactions && Assets) {
         const ibkrCashDeltaMain = portfolioDeltas
           ? (portfolioDeltas.ibkr_main || 0)
-          : (typeof Assets.computePortfolioDelta === 'function' ? Assets.computePortfolioDelta('ibkr_main', transactions) : 0);
+          : (typeof Assets.computePortfolioDelta === 'function' ? Assets.computePortfolioDelta('ibkr_main', transactions, null, effectiveRates) : 0);
         const ibkrCashDeltaSecondary = portfolioDeltas
           ? (portfolioDeltas.ibkr_secondary || 0)
-          : (typeof Assets.computePortfolioDelta === 'function' ? Assets.computePortfolioDelta('ibkr_secondary', transactions) : 0);
+          : (typeof Assets.computePortfolioDelta === 'function' ? Assets.computePortfolioDelta('ibkr_secondary', transactions, null, effectiveRates) : 0);
         ibkrMainTotal += this.convertCurrency(ibkrCashDeltaMain, 'CZK', currency, effectiveRates);
         ibkrSecondaryTotal += this.convertCurrency(ibkrCashDeltaSecondary, 'CZK', currency, effectiveRates);
       }
@@ -474,17 +575,18 @@
       let liquidNonIbkrTotal = 0;
       if (Array.isArray(assets.liquid)) {
         for (const asset of assets.liquid) {
+          if (!asset || typeof asset !== 'object') continue;
           // CRITICAL: Prevent double counting if synthetic/virtual IBKR rows are passed in assets.liquid
           if (asset.isVirtual || (asset.id && String(asset.id).startsWith('ibkr_'))) {
             continue;
           }
           if (Number(asset.shares) > 0 && Number(asset.lastPrice) > 0) {
-            const pCurr = (asset.priceCurrency || asset.holdingCurrency || 'USD').trim();
-            const bCurr = (asset.holdingCurrency || (pCurr === 'GBp' ? 'GBP' : pCurr)).toUpperCase().trim();
-            const mvInBase = pCurr === 'GBp'
+            const pCurr = normalizeCurrencyCode(asset.priceCurrency || asset.holdingCurrency || 'USD') || 'USD';
+            const mvCurr = pCurr === 'GBp' ? 'GBP' : pCurr;
+            const mvInPriceCurr = pCurr === 'GBp'
               ? Number(asset.shares) * (Number(asset.lastPrice) / 100.0)
               : Number(asset.shares) * Number(asset.lastPrice);
-            liquidNonIbkrTotal += this.convertCurrency(mvInBase, bCurr, currency, effectiveRates);
+            liquidNonIbkrTotal += this.convertCurrency(mvInPriceCurr, mvCurr, currency, effectiveRates);
             continue;
           }
           let rawVal;
@@ -503,7 +605,7 @@
             }
           } else {
             rawVal = transactions && Assets && typeof Assets.getEffectiveAssetValue === 'function'
-              ? Assets.getEffectiveAssetValue(asset, transactions)
+              ? Assets.getEffectiveAssetValue(asset, transactions, null, effectiveRates)
               : Number(asset.value || 0);
           }
           const converted = this.convertCurrency(rawVal, assetCurr, currency, effectiveRates);
@@ -517,17 +619,35 @@
       let nonLiquidTotal = 0;
       if (Array.isArray(assets.nonLiquid)) {
         for (const asset of assets.nonLiquid) {
+          if (!asset || typeof asset !== 'object') continue;
           if (Number(asset.shares) > 0 && Number(asset.lastPrice) > 0) {
-            const pCurr = (asset.priceCurrency || asset.holdingCurrency || 'USD').trim();
-            const bCurr = (asset.holdingCurrency || (pCurr === 'GBp' ? 'GBP' : pCurr)).toUpperCase().trim();
-            const mvInBase = pCurr === 'GBp'
+            const pCurr = normalizeCurrencyCode(asset.priceCurrency || asset.holdingCurrency || 'USD') || 'USD';
+            const mvCurr = pCurr === 'GBp' ? 'GBP' : pCurr;
+            const mvInPriceCurr = pCurr === 'GBp'
               ? Number(asset.shares) * (Number(asset.lastPrice) / 100.0)
               : Number(asset.shares) * Number(asset.lastPrice);
-            nonLiquidTotal += this.convertCurrency(mvInBase, bCurr, currency, effectiveRates);
+            nonLiquidTotal += this.convertCurrency(mvInPriceCurr, mvCurr, currency, effectiveRates);
             continue;
           }
-          const rawVal = Number(asset.value || 0);
+          let rawVal;
           const assetCurr = (asset.currency || 'CZK').trim();
+          if (portfolioDeltas && typeof Assets.getLinkedPortfolioKey === 'function') {
+            const pKey = Assets.getLinkedPortfolioKey(asset);
+            if (pKey) {
+              const baseVal = Number(asset.baselineValue !== undefined ? asset.baselineValue : (asset.value || 0));
+              const deltaCzk = portfolioDeltas[pKey] || 0;
+              const deltaInAssetCurr = assetCurr.toUpperCase() !== 'CZK'
+                ? this.convertCurrency(deltaCzk, 'CZK', assetCurr, effectiveRates)
+                : deltaCzk;
+              rawVal = Math.round((baseVal + deltaInAssetCurr) * 100) / 100;
+            } else {
+              rawVal = Number(asset.value || 0);
+            }
+          } else {
+            rawVal = transactions && Assets && typeof Assets.getEffectiveAssetValue === 'function'
+              ? Assets.getEffectiveAssetValue(asset, transactions, null, effectiveRates)
+              : Number(asset.value || 0);
+          }
           const converted = this.convertCurrency(rawVal, assetCurr, currency, effectiveRates);
           nonLiquidTotal += converted;
         }
@@ -537,6 +657,7 @@
       let depositsTotal = 0;
       if (Array.isArray(assets.deposits)) {
         for (const asset of assets.deposits) {
+          if (!asset || typeof asset !== 'object') continue;
           const rawVal = Number(asset.value || 0);
           const assetCurr = (asset.currency || 'CZK').trim();
           const converted = this.convertCurrency(rawVal, assetCurr, currency, effectiveRates);
@@ -544,16 +665,16 @@
         }
       }
 
-      // 5b. Calculate Real Estate Net Equity
-      // Net Equity = Math.max(0, (marketValue || value || 0) - (mortgageLeft || 0))
+      // 5b. Calculate Real Estate Net Equity (allows negative equity when mortgageLeft > marketValue)
       let realEstateTotal = 0;
       if (Array.isArray(assets.realEstate)) {
         for (const asset of assets.realEstate) {
-          const mv = asset.marketValue !== undefined && asset.marketValue !== null
+          if (!asset || typeof asset !== 'object') continue;
+          const mv = asset.marketValue !== undefined && asset.marketValue !== null && asset.marketValue !== ''
             ? Number(asset.marketValue)
             : Number(asset.value || 0);
           const ml = Number(asset.mortgageLeft || 0);
-          const netEquity = Math.max(0, mv - ml);
+          const netEquity = mv - ml;
           const assetCurr = (asset.currency || 'EUR').trim();
           const converted = this.convertCurrency(netEquity, assetCurr, currency, effectiveRates);
           realEstateTotal += converted;
@@ -597,17 +718,29 @@
      * @returns {string} Formatted string
      */
     formatCurrency(amount, currency = 'CZK', options = {}) {
-      if (amount === null || amount === undefined || isNaN(amount)) return '—';
-      const rawCurr = (currency || 'CZK').trim();
+      if (
+        amount === null ||
+        amount === undefined ||
+        typeof amount === 'boolean' ||
+        (typeof amount === 'string' && amount.trim() === '')
+      ) {
+        return '—';
+      }
+      const num = Number(amount);
+      if (!Number.isFinite(num)) return '—';
+
+      const opts = (options && typeof options === 'object') ? options : {};
+      const rawCurr = (typeof currency === 'string' ? currency : 'CZK').trim() || 'CZK';
       const curr = rawCurr.toUpperCase();
       const meta = CURRENCY_META_MAP[curr];
       const defaultDecimals = meta ? meta.decimals : (curr === 'CZK' ? 0 : 2);
-      const decimals = options.decimals !== undefined ? options.decimals : defaultDecimals;
+      const rawDecimals = opts.decimals !== undefined ? Number(opts.decimals) : defaultDecimals;
+      const decimals = Number.isFinite(rawDecimals) ? Math.max(0, Math.min(20, Math.trunc(rawDecimals))) : defaultDecimals;
 
       // Handle compact notation (e.g. 1.25M EUR)
-      if (options.compact) {
-        const abs = Math.abs(amount);
-        const sign = amount < 0 ? '-' : '';
+      if (opts.compact) {
+        const abs = Math.abs(num);
+        const sign = num < 0 ? '-' : '';
         const displayCurr = rawCurr === 'GBp' ? 'p' : curr;
         if (abs >= 1e6) {
           return `${sign}${(abs / 1e6).toFixed(2)}M ${displayCurr}`;
@@ -617,12 +750,13 @@
         }
       }
 
-      const fixedStr = Math.abs(amount).toFixed(decimals);
+      const fixedStr = Math.abs(num).toFixed(decimals);
+      const isEffectivelyZero = Number(fixedStr) === 0;
       const [intPart, decPart] = fixedStr.split('.');
 
       // Add thin space / space thousands separators
       const formattedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-      const sign = amount < 0 ? '-' : '';
+      const sign = (num < 0 && !isEffectivelyZero) ? '-' : '';
       const formattedAmount = decPart ? `${sign}${formattedInt},${decPart}` : `${sign}${formattedInt}`;
 
       if (rawCurr === 'GBp') {
