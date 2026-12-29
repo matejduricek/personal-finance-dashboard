@@ -4,6 +4,9 @@ A **100% client-side, offline-first, zero-dependency** personal finance, net wor
 
 All financial data stays strictly in your browser's `localStorage` - no backend, no cloud sync, no third-party trackers, and no build step required.
 
+![Personal Finance Dashboard — Net Worth Overview](docs/screenshots/dashboard-overview.png)
+*All screenshots below are rendered using the synthetic sample dataset in `mock-data.json`.*
+
 ---
 
 ## Features
@@ -25,6 +28,19 @@ All financial data stays strictly in your browser's `localStorage` - no backend,
   - Interactive Portfolio Rebalancing across `Financial`, `Liquid Only`, and `Total Wealth` scopes with risk presets, custom target sliders, and tax-free Cash-Flow DCA routing.
   - 10 / 20 / 30-year compound growth projections with interactive SVG Area and Donut charts.
 - **Dark & Light Themes** + full JSON Backup / Export / Import.
+
+---
+
+## Screenshots
+
+### Monthly Cashflow, Recurring Budget & Smart Suggestions
+![Monthly Cashflow and Recurring Budget](docs/screenshots/budget-cashflow.png)
+
+### Investment Advisor & Portfolio Rebalancing
+![Investment Advisor and Portfolio Rebalancing](docs/screenshots/advisor-rebalance.png)
+
+### 10 / 20 / 30-Year Compound Growth Projections
+![10, 20, and 30-Year Compound Growth Projections](docs/screenshots/projections.png)
 
 ---
 
