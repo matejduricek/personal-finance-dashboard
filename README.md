@@ -10,7 +10,7 @@ All financial data stays strictly in your browser's `localStorage` - no backend,
 
 - **Net Worth & Multi-Currency Asset Ledger**
   - Track Liquid Cash, Non-Liquid Assets (pensions, unvested RSUs), Security Deposits, Real Estate (market value minus remaining mortgage = net equity), and Brokerage Portfolios (Main, Secondary, and custom accounts).
-  - Supports multi-currency conversion (`EUR`, `USD`, `CZK`, `GBP`, `GBp` pence reconciliation, `CHF`, `PLN`, and more) with optional live ECB/Frankfurter FX rate refresh and manual override.
+  - Supports multi-currency conversion with optional live ECB/Frankfurter FX rate refresh and manual override.
 - **Monthly Budget & Recurring Expense Tracker**
   - Categorizes Fixed, Variable, Investment, and Subscription commitments with configurable billing cadences (`monthly`, `quarterly`, `bi-annually`, `annually`).
   - Smart Suggestions engine detects paused "zombie" subscriptions still charging your card and unbudgeted recurring services.
@@ -62,17 +62,6 @@ All financial data stays strictly in your browser's `localStorage` - no backend,
 └── .github/
     ├── workflows/ci.yml          # Automated syntax, JSON, and privacy guard workflow
     └── ISSUE_TEMPLATE/           # Bug report & feature request templates
-```
-
----
-
-## Verification
-
-Requires **Node.js 20+** (zero `npm install` needed):
-
-```bash
-for f in js/*.js; do node --check "$f"; done
-node -e "JSON.parse(require('fs').readFileSync('mock-data.json', 'utf8'))"
 ```
 
 ---
