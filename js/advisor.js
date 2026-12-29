@@ -873,29 +873,30 @@
   };
 
   /**
-   * Convert an amount between currencies.
+   * Convert an amount between any supported currencies (returns non-negative magnitude).
    */
   function _convertToCurrency(rawAmt, fromCurrency, toCurrency, rates) {
     const abs = Math.abs(Number(rawAmt) || 0);
-    const from = String(fromCurrency || 'CZK').trim().toUpperCase();
-    const to = String(toCurrency || 'CZK').trim().toUpperCase();
+    const rawFrom = String(fromCurrency || 'CZK').trim();
+    const rawTo = String(toCurrency || 'CZK').trim();
+    const from = rawFrom === 'GBp' ? 'GBp' : rawFrom.toUpperCase();
+    const to = rawTo === 'GBp' ? 'GBp' : rawTo.toUpperCase();
     if (from === to) return abs;
 
-    const r = (rates && typeof rates === 'object') ? rates : DEFAULT_EXCHANGE_RATES;
-    const eurRate = (typeof r.EUR === 'number' && r.EUR > 0) ? r.EUR : DEFAULT_EXCHANGE_RATES.EUR;
-    const usdRate = (typeof r.USD === 'number' && r.USD > 0) ? r.USD : DEFAULT_EXCHANGE_RATES.USD;
-    const gbpRate = (typeof r.GBP === 'number' && r.GBP > 0) ? r.GBP : DEFAULT_EXCHANGE_RATES.GBP;
+    const Models = (global.PFD && global.PFD.Models) || null;
+    if (Models && typeof Models.convertCurrency === 'function') {
+      return Math.abs(Models.convertCurrency(abs, from, to, rates));
+    }
 
-    let czk = abs;
-    if (from === 'EUR') czk = abs * eurRate;
-    else if (from === 'USD') czk = abs * usdRate;
-    else if (from === 'GBP') czk = abs * gbpRate;
+    const r = Object.assign({}, DEFAULT_EXCHANGE_RATES, (rates && typeof rates === 'object') ? rates : {});
+    const fromRate = from === 'CZK' ? 1.0 : Number(r[from]);
+    const toRate = to === 'CZK' ? 1.0 : Number(r[to]);
+    if (!Number.isFinite(fromRate) || fromRate <= 0 || !Number.isFinite(toRate) || toRate <= 0) {
+      return abs;
+    }
 
-    if (to === 'CZK') return czk;
-    if (to === 'EUR') return czk / eurRate;
-    if (to === 'USD') return czk / usdRate;
-    if (to === 'GBP') return czk / gbpRate;
-    return abs;
+    const czk = abs * fromRate;
+    return to === 'CZK' ? czk : (czk / toRate);
   }
 
   /**

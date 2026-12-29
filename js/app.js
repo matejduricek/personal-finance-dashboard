@@ -142,6 +142,7 @@
       }
 
       // 2. Set up DOM references and event handlers
+      this.populateCurrencySelects();
       this.bindNavigation();
       this.bindThemeSwitcher();
       this.bindCurrencySwitcher();
@@ -1420,6 +1421,58 @@
         try { this._cwTriggerEl.focus(); } catch (_) {}
       }
       this._cwTriggerEl = null;
+    },
+
+    ensureCurrencyOption(selectEl, code) {
+      if (!selectEl || !code) return;
+      const val = String(code).trim();
+      if (!val) return;
+      const exists = Array.from(selectEl.options).some(opt => opt.value === val);
+      if (!exists) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        selectEl.appendChild(opt);
+      }
+    },
+
+    populateCurrencySelects() {
+      const Models = global.PFD && global.PFD.Models;
+      const list = (Models && Array.isArray(Models.MAJOR_CURRENCIES)) ? Models.MAJOR_CURRENCIES : [
+        { code: 'EUR', name: 'Euro' },
+        { code: 'USD', name: 'US Dollar' },
+        { code: 'GBP', name: 'British Pound' },
+        { code: 'CZK', name: 'Czech Koruna' }
+      ];
+
+      const fillSelect = (id, { includeGbpPence = false, withNames = false, defaultVal = null } = {}) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const prevVal = el.value || defaultVal;
+        el.innerHTML = '';
+        list.forEach(c => {
+          const opt = document.createElement('option');
+          opt.value = c.code;
+          opt.textContent = withNames ? `${c.code} — ${c.name}` : c.code;
+          el.appendChild(opt);
+          if (includeGbpPence && c.code === 'GBP') {
+            const pOpt = document.createElement('option');
+            pOpt.value = 'GBp';
+            pOpt.textContent = 'GBp (pence)';
+            el.appendChild(pOpt);
+          }
+        });
+        if (prevVal) {
+          this.ensureCurrencyOption(el, prevVal);
+          el.value = prevVal;
+        }
+      };
+
+      fillSelect('rec-currency', { defaultVal: 'EUR' });
+      fillSelect('holding-price-currency', { includeGbpPence: true, defaultVal: 'EUR' });
+      fillSelect('asset-rsu-price-currency', { includeGbpPence: true, defaultVal: 'USD' });
+      fillSelect('frw-main-currency', { withNames: true, defaultVal: 'EUR' });
+      fillSelect('frw-sec-currency', { withNames: true, defaultVal: 'USD' });
     },
 
     renderCurrencyWizardGrid(query = '') {
@@ -3400,11 +3453,19 @@
         });
       }
 
-      // 3. Contribution slider
-      const contribSlider = document.getElementById('slider-contribution');
-      if (contribSlider) {
-        contribSlider.addEventListener('input', (e) => {
-          this.projView.contributionOverride = parseFloat(e.target.value);
+      // 3. Monthly contribution direct input
+      const contribInput = document.getElementById('input-contribution');
+      if (contribInput) {
+        contribInput.addEventListener('input', (e) => {
+          const raw = String(e.target.value || '').trim();
+          if (raw === '') {
+            this.projView.contributionOverride = 0;
+          } else {
+            const parsed = parseFloat(raw);
+            if (!isNaN(parsed) && Number.isFinite(parsed)) {
+              this.projView.contributionOverride = Math.max(0, parsed);
+            }
+          }
           this.renderProjectionsCard(false);
         });
       }
@@ -3468,18 +3529,16 @@
         returnSlider.value = (rate * 100).toFixed(1);
       }
 
-      // Update contribution slider bounds, value, and scale markers
-      const isCzk = activeCurr === 'CZK';
-      const maxScaleVal = isCzk ? 100000 : 4000;
-      const stepVal = isCzk ? 1000 : 50;
+      // Update contribution direct input, currency suffix, and formatted readout
+      const contribInput = document.getElementById('input-contribution');
+      if (contribInput && updateSliderElements) {
+        const roundedPmt = Math.round(pmt * 100) / 100;
+        contribInput.value = String(roundedPmt);
+      }
 
-      const contribSlider = document.getElementById('slider-contribution');
-      if (contribSlider) {
-        contribSlider.max = String(maxScaleVal);
-        contribSlider.step = String(stepVal);
-        if (updateSliderElements) {
-          contribSlider.value = String(Math.round(pmt));
-        }
+      const pmtSuffixEl = document.getElementById('proj-pmt-curr-suffix');
+      if (pmtSuffixEl) {
+        pmtSuffixEl.textContent = `${activeCurr} / mo`;
       }
 
       const pmtValEl = document.getElementById('proj-val-pmt');
@@ -3488,25 +3547,24 @@
         pmtValEl.textContent = `${formattedPmt} ${activeCurr} / mo`;
       }
 
-      const scaleMin = document.getElementById('scale-pmt-min');
-      const scaleMid1 = document.getElementById('scale-pmt-mid1');
-      const scaleMid2 = document.getElementById('scale-pmt-mid2');
-      const scaleMid3 = document.getElementById('scale-pmt-mid3');
-      const scaleMax = document.getElementById('scale-pmt-max');
-
-      if (scaleMin) scaleMin.textContent = '0';
-      if (scaleMid1) scaleMid1.textContent = isCzk ? '25k' : '1k';
-      if (scaleMid2) scaleMid2.textContent = isCzk ? '50k' : '2k';
-      if (scaleMid3) scaleMid3.textContent = isCzk ? '75k' : '3k';
-      if (scaleMax) scaleMax.textContent = isCzk ? '100k CZK' : `4k ${activeCurr}`;
-
       // Milestones already computed in single pass above
 
-      const formatM = (val) => `~${(val / 1e6).toFixed(2)} M ${activeCurr}`;
+      const formatCompactAmt = (val) => {
+        const abs = Math.abs(val);
+        if (abs >= 1e12) return `${(val / 1e12).toFixed(2)}T`;
+        if (abs >= 1e9) return `${(val / 1e9).toFixed(2)}B`;
+        return `${(val / 1e6).toFixed(2)}M`;
+      };
+      const formatM = (val) => {
+        const abs = Math.abs(val);
+        if (abs >= 1e12) return `~${(val / 1e12).toFixed(2)} T ${activeCurr}`;
+        if (abs >= 1e9) return `~${(val / 1e9).toFixed(2)} B ${activeCurr}`;
+        return `~${(val / 1e6).toFixed(2)} M ${activeCurr}`;
+      };
       const formatSub = (m) => {
-        const c = (m.totalContributions / 1e6).toFixed(2);
-        const i = (m.interestEarned / 1e6).toFixed(2);
-        return `Contrib: ${c}M | Interest: +${i}M`;
+        const c = formatCompactAmt(m.totalContributions);
+        const i = formatCompactAmt(m.interestEarned);
+        return `Contrib: ${c} | Interest: +${i}`;
       };
 
       const stat10y = document.getElementById('proj-stat-10y');
@@ -3691,6 +3749,14 @@
       const form = document.getElementById('form-recurring');
       const btnClose = document.getElementById('btn-close-rec-modal');
       const btnCancel = document.getElementById('btn-cancel-rec-modal');
+      const recCurrSelect = document.getElementById('rec-currency');
+      const recCurrLabel = document.getElementById('rec-curr-label');
+
+      if (recCurrSelect && recCurrLabel) {
+        recCurrSelect.addEventListener('change', () => {
+          recCurrLabel.textContent = recCurrSelect.value || 'EUR';
+        });
+      }
 
       const close = () => this.closeRecurringModal();
 
@@ -3772,7 +3838,8 @@
 
       const activeCurr = this.state?.settings?.currency || 'EUR';
       const currLabel = document.getElementById('rec-curr-label');
-      if (currLabel) currLabel.textContent = activeCurr;
+      const itemCurr = (item && item.currency) ? item.currency : activeCurr;
+      if (currLabel) currLabel.textContent = itemCurr;
 
       const cadenceEl = document.getElementById('rec-cadence');
 
@@ -3783,7 +3850,8 @@
         document.getElementById('rec-group').value = item.group || 'subscription';
         document.getElementById('rec-amount').value = item.amount !== undefined ? item.amount : '';
         document.getElementById('rec-paid-from').value = item.paidFrom || 'credit';
-        document.getElementById('rec-currency').value = item.currency || activeCurr;
+        this.ensureCurrencyOption(document.getElementById('rec-currency'), itemCurr);
+        document.getElementById('rec-currency').value = itemCurr;
         if (cadenceEl) cadenceEl.value = item.cadence || 'monthly';
         document.getElementById('rec-active').checked = item.active !== false;
         document.getElementById('rec-notes').value = item.notes || '';
@@ -3794,6 +3862,7 @@
         document.getElementById('rec-group').value = this.recView.groupFilter !== 'all' ? this.recView.groupFilter : 'subscription';
         document.getElementById('rec-amount').value = '';
         document.getElementById('rec-paid-from').value = 'credit';
+        this.ensureCurrencyOption(document.getElementById('rec-currency'), activeCurr);
         document.getElementById('rec-currency').value = activeCurr;
         if (cadenceEl) cadenceEl.value = 'monthly';
         document.getElementById('rec-active').checked = true;
@@ -3826,7 +3895,11 @@
       document.getElementById('rec-group').value = existingItem ? existingItem.group : (sug.group || 'subscription');
       document.getElementById('rec-amount').value = sug.suggestedAmount;
       document.getElementById('rec-paid-from').value = existingItem ? existingItem.paidFrom : (sug.paidFrom || 'credit');
-      document.getElementById('rec-currency').value = sug.currency || this.state?.settings?.currency || 'EUR';
+      const sugCurr = sug.currency || this.state?.settings?.currency || 'EUR';
+      const currLabel = document.getElementById('rec-curr-label');
+      if (currLabel) currLabel.textContent = sugCurr;
+      this.ensureCurrencyOption(document.getElementById('rec-currency'), sugCurr);
+      document.getElementById('rec-currency').value = sugCurr;
       if (cadenceEl) cadenceEl.value = existingItem?.cadence || 'monthly';
       document.getElementById('rec-active').checked = true;
       document.getElementById('rec-notes').value = sug.reason || '';
@@ -4106,14 +4179,24 @@
      */
     getSortedRecurringItems(itemsList) {
       if (!Array.isArray(itemsList)) return [];
+      const Models = global.PFD && global.PFD.Models;
+      const rates = this.state?.exchangeRates;
+      const amountInCzk = (item) => {
+        const raw = Number(item?.amount) || 0;
+        const curr = String(item?.currency || 'CZK').trim().toUpperCase();
+        if (curr !== 'CZK' && Models && typeof Models.convertCurrency === 'function') {
+          return Models.convertCurrency(raw, curr, 'CZK', rates);
+        }
+        return raw;
+      };
       const col = this.recView.sortColumn;
       if (!col) {
-        // Default sort: active first, then highest amount
+        // Default sort: active first, then highest normalized amount
         return itemsList.slice().sort((a, b) => {
           const aActive = a.active !== false ? 1 : 0;
           const bActive = b.active !== false ? 1 : 0;
           if (aActive !== bActive) return bActive - aActive;
-          return (Number(b.amount) || 0) - (Number(a.amount) || 0);
+          return amountInCzk(b) - amountInCzk(a);
         });
       }
 
@@ -4126,7 +4209,7 @@
           const aActive = a.active !== false ? 1 : 0;
           const bActive = b.active !== false ? 1 : 0;
           if (aActive !== bActive) return (aActive - bActive) * dir;
-          return (Number(b.amount) || 0) - (Number(a.amount) || 0);
+          return amountInCzk(b) - amountInCzk(a);
         }
         if (col === 'name') {
           return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' }) * dir;
@@ -4146,8 +4229,8 @@
           return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
         }
         if (col === 'amount') {
-          const numA = Number(a.amount) || 0;
-          const numB = Number(b.amount) || 0;
+          const numA = amountInCzk(a);
+          const numB = amountInCzk(b);
           if (numA !== numB) return (numA - numB) * dir;
           return String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
         }
