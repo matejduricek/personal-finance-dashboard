@@ -84,7 +84,14 @@ All financial data stays strictly in your browser's `localStorage` - no backend,
 
 ## Privacy & Security
 
-- All data is stored locally in your browser (`localStorage` key `pfd_public_state_v1`).
+- All personal financial data is stored locally in your browser (`localStorage` key `pfd_public_state_v1`) and is never sent to any backend.
+- Optional live FX rate or ticker price lookups only request public market rates (e.g., ECB/Frankfurter) without transmitting your portfolio or transaction data.
+
+---
+
+## Disclaimer
+
+This software is provided for **informational and educational purposes only**. Nothing in this dashboard—including portfolio rebalancing suggestions, ETF references, compound growth projections, or country tax notes—constitutes licensed financial, investment, legal, or tax advice. Tax laws and fund details change over time; always verify figures independently and consult a qualified professional before making financial or tax decisions.
 
 ---
 
