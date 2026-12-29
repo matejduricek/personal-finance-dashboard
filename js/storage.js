@@ -340,9 +340,63 @@
       if (!Array.isArray(state.assets.deposits)) { state.assets.deposits = []; mutated = true; }
       if (!Array.isArray(state.assets.realEstate)) { state.assets.realEstate = []; mutated = true; }
       if (!state.assets.ibkr || typeof state.assets.ibkr !== 'object' || Array.isArray(state.assets.ibkr)) {
-        state.assets.ibkr = { main: [] };
+        if (state.ibkrHoldings && typeof state.ibkrHoldings === 'object' && !Array.isArray(state.ibkrHoldings)) {
+          state.assets.ibkr = deepClone(state.ibkrHoldings);
+        } else {
+          state.assets.ibkr = { main: [] };
+        }
         mutated = true;
       }
+
+      // Ensure every brokerage holding has a unique persistent id (fixes legacy JSON imports & duplicate tickers)
+      const seenHoldingIds = new Set();
+      Object.keys(state.assets.ibkr).forEach(accKey => {
+        const list = state.assets.ibkr[accKey];
+        if (!Array.isArray(list)) {
+          state.assets.ibkr[accKey] = [];
+          mutated = true;
+          return;
+        }
+        list.forEach((h, idx) => {
+          if (!h || typeof h !== 'object') return;
+          const sym = String(h.symbol || 'holding').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'holding';
+          const rawId = (typeof h.id === 'string' && h.id.trim()) ? h.id.trim() : '';
+          if (!rawId || seenHoldingIds.has(rawId.toLowerCase())) {
+            let candidate = `holding_${accKey}_${sym}_${idx}`;
+            let suffix = 1;
+            while (seenHoldingIds.has(candidate.toLowerCase())) {
+              candidate = `holding_${accKey}_${sym}_${idx}_${suffix++}`;
+            }
+            h.id = candidate;
+            mutated = true;
+          }
+          seenHoldingIds.add(String(h.id).toLowerCase());
+        });
+      });
+
+      // Keep top-level legacy mirror state.ibkrHoldings in sync with state.assets.ibkr
+      if (state.ibkrHoldings !== state.assets.ibkr) {
+        state.ibkrHoldings = state.assets.ibkr;
+      }
+
+      // Ensure general asset rows also have persistent ids for Edit/Delete
+      ['liquid', 'nonLiquid', 'deposits', 'realEstate'].forEach(cat => {
+        const seenAssetIds = new Set();
+        state.assets[cat].forEach((a, idx) => {
+          if (!a || typeof a !== 'object') return;
+          const rawId = (typeof a.id === 'string' && a.id.trim()) ? a.id.trim() : '';
+          if (!rawId || seenAssetIds.has(rawId)) {
+            let candidate = `asset_${cat}_${idx}`;
+            let suffix = 1;
+            while (seenAssetIds.has(candidate)) {
+              candidate = `asset_${cat}_${idx}_${suffix++}`;
+            }
+            a.id = candidate;
+            mutated = true;
+          }
+          seenAssetIds.add(a.id);
+        });
+      });
 
       // Prune legacy empty IBKR placeholder accounts from previously saved state
       if (state.assets.portfolioMeta && typeof state.assets.portfolioMeta === 'object') {

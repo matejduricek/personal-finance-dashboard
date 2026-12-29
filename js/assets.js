@@ -46,6 +46,9 @@
 
   function persist(state) {
     if (!state) return;
+    if (state.assets && state.assets.ibkr && typeof state.assets.ibkr === 'object') {
+      state.ibkrHoldings = state.assets.ibkr;
+    }
     if (_batchPersistDepth > 0) {
       if (global.PFD) global.PFD.state = state;
       return;
@@ -65,7 +68,11 @@
     state.assets.nonLiquid = Array.isArray(state.assets.nonLiquid) ? state.assets.nonLiquid : [];
     state.assets.deposits = Array.isArray(state.assets.deposits) ? state.assets.deposits : [];
     state.assets.realEstate = Array.isArray(state.assets.realEstate) ? state.assets.realEstate : [];
-    state.assets.ibkr = state.assets.ibkr || { main: [] };
+    if (!state.assets.ibkr || typeof state.assets.ibkr !== 'object' || Array.isArray(state.assets.ibkr)) {
+      state.assets.ibkr = (state.ibkrHoldings && typeof state.ibkrHoldings === 'object' && !Array.isArray(state.ibkrHoldings))
+        ? state.ibkrHoldings
+        : { main: [] };
+    }
     if (Object.keys(state.assets.ibkr).length === 0) {
       state.assets.ibkr.main = [];
     }
@@ -75,10 +82,25 @@
     if (state.assets.ibkr.main && !state.assets.portfolioMeta.main) {
       state.assets.portfolioMeta.main = { key: 'main', label: 'Main Portfolio', portfolioType: 'Brokerage' };
     }
+    const seenHoldingIds = new Set();
     Object.keys(state.assets.ibkr).forEach(accKey => {
       if (!Array.isArray(state.assets.ibkr[accKey])) {
         state.assets.ibkr[accKey] = [];
       }
+      state.assets.ibkr[accKey].forEach((h, idx) => {
+        if (!h || typeof h !== 'object') return;
+        const sym = String(h.symbol || 'holding').toLowerCase().replace(/[^a-z0-9_-]/g, '') || 'holding';
+        const rawId = (typeof h.id === 'string' && h.id.trim()) ? h.id.trim() : '';
+        if (!rawId || seenHoldingIds.has(rawId.toLowerCase())) {
+          let candidate = `holding_${accKey}_${sym}_${idx}`;
+          let suffix = 1;
+          while (seenHoldingIds.has(candidate.toLowerCase())) {
+            candidate = `holding_${accKey}_${sym}_${idx}_${suffix++}`;
+          }
+          h.id = candidate;
+        }
+        seenHoldingIds.add(String(h.id).toLowerCase());
+      });
       if (!state.assets.portfolioMeta[accKey]) {
         const firstH = state.assets.ibkr[accKey][0];
         state.assets.portfolioMeta[accKey] = {
@@ -88,6 +110,9 @@
         };
       }
     });
+    if (state.ibkrHoldings && state.ibkrHoldings !== state.assets.ibkr) {
+      state.ibkrHoldings = state.assets.ibkr;
+    }
 
     const ensureRsuFields = (asset, rsuType) => {
       if (!asset || typeof asset !== 'object') return;
@@ -859,7 +884,7 @@
       const Models = global.PFD.Models;
       const effectiveRates = Models ? Models.getRates(rates || st?.exchangeRates) : {};
 
-      const mapHolding = (holding, account) => {
+      const mapHolding = (holding, account, idx = 0) => {
         const symbol = (holding.symbol || '').toUpperCase().trim();
         const name = holding.name || symbol;
         const shares = Number(holding.shares || holding.position || 0);
@@ -906,7 +931,7 @@
         };
 
         return {
-          id: holding.id || `holding_${account}_${symbol.toLowerCase()}`,
+          id: holding.id || `holding_${account}_${symbol.toLowerCase()}_${idx}`,
           symbol,
           name,
           account, // 'main' | 'secondary' | custom account key
@@ -937,7 +962,7 @@
       if (accountKeys.length === 0) accountKeys.push('main');
 
       accountKeys.forEach(accKey => {
-        const mapped = (Array.isArray(ibkr[accKey]) ? ibkr[accKey] : []).map(h => mapHolding(h, accKey));
+        const mapped = (Array.isArray(ibkr[accKey]) ? ibkr[accKey] : []).map((h, idx) => mapHolding(h, accKey, idx));
         accounts[accKey] = mapped;
         accountMeta[accKey] = (st?.assets?.portfolioMeta && st.assets.portfolioMeta[accKey]) || {
           key: accKey,
@@ -1705,28 +1730,50 @@
         : Object.keys(ibkr);
       const target = String(idOrSymbol || '').toLowerCase().trim();
 
+      const buildMatch = (acc, list, index) => {
+        const accMeta = (st.assets.portfolioMeta && st.assets.portfolioMeta[acc]) || {
+          key: acc,
+          label: acc === 'secondary' ? 'Secondary Portfolio' : (acc === 'main' ? 'Main Account' : acc),
+          portfolioType: list[index].portfolioType || 'Brokerage'
+        };
+        return {
+          holding: list[index],
+          accountKey: acc,
+          account: acc,
+          accountLabel: list[index].accountLabel || accMeta.label || acc,
+          portfolioType: list[index].portfolioType || accMeta.portfolioType || 'Brokerage',
+          index
+        };
+      };
+
+      // Pass 1: exact holding ID or legacy synthesized ID match across accounts
+      for (const acc of accounts) {
+        const list = ibkr[acc];
+        if (Array.isArray(list)) {
+          const index = list.findIndex((h, idx) => {
+            if (!h || typeof h !== 'object') return false;
+            const hId = String(h.id || '').toLowerCase();
+            const hSym = String(h.symbol || '').toLowerCase();
+            const legacyId = `holding_${acc.toLowerCase()}_${hSym}`;
+            const indexedId = `holding_${acc.toLowerCase()}_${hSym}_${idx}`;
+            return hId === target || legacyId === target || indexedId === target;
+          });
+          if (index !== -1) {
+            return buildMatch(acc, list, index);
+          }
+        }
+      }
+
+      // Pass 2: fallback symbol match
       for (const acc of accounts) {
         const list = ibkr[acc];
         if (Array.isArray(list)) {
           const index = list.findIndex(h => {
-            const hId = String(h.id || '').toLowerCase();
-            const hSym = String(h.symbol || '').toLowerCase();
-            return hId === target || hSym === target;
+            if (!h || typeof h !== 'object') return false;
+            return String(h.symbol || '').toLowerCase() === target;
           });
           if (index !== -1) {
-            const accMeta = (st.assets.portfolioMeta && st.assets.portfolioMeta[acc]) || {
-              key: acc,
-              label: acc === 'secondary' ? 'Secondary Portfolio' : (acc === 'main' ? 'Main Account' : acc),
-              portfolioType: list[index].portfolioType || 'Brokerage'
-            };
-            return {
-              holding: list[index],
-              accountKey: acc,
-              account: acc,
-              accountLabel: list[index].accountLabel || accMeta.label || acc,
-              portfolioType: list[index].portfolioType || accMeta.portfolioType || 'Brokerage',
-              index
-            };
+            return buildMatch(acc, list, index);
           }
         }
       }
@@ -2502,6 +2549,9 @@
       }
 
       state.assets.ibkr[found.accountKey].splice(found.index, 1);
+      if (state.ibkrHoldings && state.ibkrHoldings !== state.assets.ibkr) {
+        state.ibkrHoldings = state.assets.ibkr;
+      }
       persist(state);
       return true;
     }

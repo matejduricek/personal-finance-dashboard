@@ -2710,9 +2710,13 @@
               : `Are you sure you want to delete holding "${sym}"?`;
             this.showConfirmDialog(dlgTitle, dlgMsg, () => {
               if (global.PFD.Assets) {
-                global.PFD.Assets.deleteHolding(holdingId, this.state);
+                const ok = global.PFD.Assets.deleteHolding(holdingId, this.state);
                 this.renderDashboardMetrics();
-                this.showToast(isRsu ? `Reset RSU holding "${sym}" shares` : `Deleted holding "${sym}"`, 'info', 2000);
+                if (ok) {
+                  this.showToast(isRsu ? `Reset RSU holding "${sym}" shares` : `Deleted holding "${sym}"`, 'info', 2000);
+                } else {
+                  this.showToast(`Could not delete holding "${sym}"`, 'warning', 2500);
+                }
               }
             }, btnDel);
           }
