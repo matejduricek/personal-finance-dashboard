@@ -1223,7 +1223,7 @@
                 <button type="button" class="btn btn-xs btn-ghost" id="btn-scenario-main" data-proj-scenario="main">Main Account</button>
                 <button type="button" class="btn btn-xs btn-ghost" id="btn-scenario-secondary" data-proj-scenario="secondary" data-scenario="secondary">Secondary Portfolio</button>
               </div>
-              <button type="button" id="btn-reset-projections" class="btn btn-xs btn-secondary" title="Reset sliders to scenario defaults">
+              <button type="button" id="btn-reset-projections" class="btn btn-xs btn-secondary" title="Reset projections to scenario defaults">
                 Reset
               </button>
             </div>
@@ -1233,36 +1233,33 @@
             Long-term compound wealth projections based on current stock/fund holdings and active recurring investment contributions.
           </p>
 
-          <!-- Interactive Sliders Controls Panel -->
+          <!-- Interactive Projections Controls Panel -->
           <div class="projections-controls-panel">
             <div class="proj-slider-group">
               <div class="proj-slider-header">
                 <label for="slider-return-rate" class="proj-slider-label">Expected Annual Return</label>
                 <span id="proj-val-rate" class="proj-slider-val tabular-nums">7.0%</span>
               </div>
-              <input type="range" id="slider-return-rate" min="4" max="12" step="0.5" value="7" class="proj-slider">
+              <input type="range" id="slider-return-rate" min="1" max="50" step="0.5" value="7" class="proj-slider">
               <div class="proj-slider-scale">
-                <span>4%</span>
-                <span>6%</span>
-                <span>8%</span>
+                <span>1%</span>
                 <span>10%</span>
-                <span>12%</span>
+                <span>20%</span>
+                <span>35%</span>
+                <span>50%</span>
               </div>
             </div>
 
             <div class="proj-slider-group">
               <div class="proj-slider-header">
-                <label for="slider-contribution" class="proj-slider-label">Monthly Investment Contribution</label>
+                <label for="input-contribution" class="proj-slider-label">Monthly Investment Contribution</label>
                 <span id="proj-val-pmt" class="proj-slider-val tabular-nums">— / mo</span>
               </div>
-              <input type="range" id="slider-contribution" min="0" max="4000" step="50" value="0" class="proj-slider">
-              <div class="proj-slider-scale">
-                <span id="scale-pmt-min">0</span>
-                <span id="scale-pmt-mid1">1k</span>
-                <span id="scale-pmt-mid2">2k</span>
-                <span id="scale-pmt-mid3">3k</span>
-                <span id="scale-pmt-max">4k EUR</span>
+              <div class="proj-input-wrapper">
+                <input type="number" id="input-contribution" min="0" step="any" value="0" class="form-input proj-number-input tabular-nums" placeholder="0" aria-label="Monthly Investment Contribution">
+                <span id="proj-pmt-curr-suffix" class="proj-input-suffix">EUR / mo</span>
               </div>
+              <div class="proj-input-hint" id="proj-pmt-hint">Defaults to active recurring investments &mdash; enter any monthly amount</div>
             </div>
           </div>
 
