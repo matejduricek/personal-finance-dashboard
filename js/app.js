@@ -25,10 +25,10 @@
   global.PFD = global.PFD || {};
 
   // Current dashboard version (keep in sync with GitHub release tag) & repository for update checks
-  const APP_VERSION = 'v0.1.0-beta.10';
+  const APP_VERSION = 'v0.1.0-beta.11';
   const GITHUB_REPO = 'matejduricek/personal-finance-dashboard';
   const VERSION_CACHE_KEY = 'pfd_version_check_cache';
-  const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+  const VERSION_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
   global.PFD.APP_VERSION = APP_VERSION;
   global.PFD.GITHUB_REPO = GITHUB_REPO;
 
@@ -377,38 +377,40 @@
         const timerId = controller ? setTimeout(() => controller.abort(), 5000) : null;
         const fetchOpts = {
           headers: { Accept: 'application/vnd.github+json' },
+          cache: 'no-store',
           signal: controller ? controller.signal : undefined
         };
 
         let latestTag = null;
         let releaseUrl = defaultReleasesUrl;
+        const releaseUrlByTag = Object.create(null);
 
         // 1. Check Releases (includes pre-releases like v0.1.0-beta.X)
-        const relResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`, fetchOpts);
+        const relResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`, fetchOpts);
         if (relResp && relResp.ok) {
           const releases = await relResp.json();
           if (Array.isArray(releases)) {
             const published = releases.filter(r => r && !r.draft && r.tag_name);
             for (const rel of published) {
+              const url = rel.html_url || `${defaultReleasesUrl}/tag/${encodeURIComponent(rel.tag_name)}`;
+              releaseUrlByTag[rel.tag_name] = url;
               if (!latestTag || compareVersions(rel.tag_name, latestTag) > 0) {
                 latestTag = rel.tag_name;
-                releaseUrl = rel.html_url || `${defaultReleasesUrl}/tag/${encodeURIComponent(rel.tag_name)}`;
+                releaseUrl = url;
               }
             }
           }
         }
 
-        // 2. Fallback to Git Tags if no published releases were returned
-        if (!latestTag) {
-          const tagResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/tags?per_page=10`, fetchOpts);
-          if (tagResp && tagResp.ok) {
-            const tags = await tagResp.json();
-            if (Array.isArray(tags)) {
-              for (const t of tags) {
-                if (t && t.name && (!latestTag || compareVersions(t.name, latestTag) > 0)) {
-                  latestTag = t.name;
-                  releaseUrl = `${defaultReleasesUrl}/tag/${encodeURIComponent(t.name)}`;
-                }
+        // 2. Also check Git Tags (handles newly pushed tags before a Release is created, or >10 beta tags)
+        const tagResp = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/tags?per_page=30`, fetchOpts);
+        if (tagResp && tagResp.ok) {
+          const tags = await tagResp.json();
+          if (Array.isArray(tags)) {
+            for (const t of tags) {
+              if (t && t.name && (!latestTag || compareVersions(t.name, latestTag) > 0)) {
+                latestTag = t.name;
+                releaseUrl = releaseUrlByTag[t.name] || `${defaultReleasesUrl}/tag/${encodeURIComponent(t.name)}`;
               }
             }
           }

@@ -106,7 +106,7 @@
     'dropbox', 'adobe', 'figma', 'notion', 'canva', 'chatgpt', 'openai', 'claude', 'anthropic',
     'github', 'cursor', 'jetbrains', '1password', 'bitwarden', 'proton', 'nordvpn', 'expressvpn',
     'patreon', 'substack', 'audible', 'duolingo', 'strava',
-    'sprava karty', 'poplatek za kartu', 'vedeni uctu', 'card fee', 'predplatne', 'subscription', 'membership'
+    'sprava karty', 'poplatek za kartu', 'vedeni uctu', 'card fee', 'plan fee', 'predplatne', 'subscription', 'membership'
   ];
   const DELIVERY_KEYWORDS = [
     'wolt', 'foodora', 'dame jidlo', 'damejidlo', 'bolt food', 'uber eats', 'ubereats',
@@ -952,6 +952,11 @@
         }
       }
 
+      // 4b. Multi-section Revolut Consolidated Statement v2 CSV format
+      if (this.isRevolutConsolidatedCSV(rawLines)) {
+        return this.parseRevolutConsolidatedCSV(rawLines, existingKeys, effectiveRules);
+      }
+
       // 5. Parse data rows
       const parsedTransactions = [];
       let duplicatesCount = 0;
@@ -970,6 +975,323 @@
 
         const tx = this.buildTransaction(row, accountType, batchOccurrences, null, effectiveRules);
         if (!tx) continue;
+
+        if (existingKeys.has(tx.id)) {
+          duplicatesCount++;
+        } else {
+          existingKeys.add(tx.id);
+          parsedTransactions.push(tx);
+          if (tx.isInternal) {
+            internalCount++;
+          }
+        }
+      }
+
+      return {
+        transactions: parsedTransactions,
+        duplicatesCount,
+        internalCount
+      };
+    },
+
+    /**
+     * Detect Revolut Consolidated Statement multi-section CSV format
+     * (containing per-currency account summaries and `Transaction statement` tables
+     * with `Date,Description,Category,Money in/out,...` headers).
+     * @param {string[]} rawLines
+     * @returns {boolean}
+     */
+    isRevolutConsolidatedCSV(rawLines) {
+      if (!Array.isArray(rawLines) || rawLines.length < 3) return false;
+      let hasHeaderRow = false;
+      let hasSectionMarker = false;
+      for (let i = 0; i < rawLines.length; i++) {
+        const line = rawLines[i].trim();
+        if (!line) continue;
+        if (/^(Current Accounts Summaries|Current Accounts Transaction Statements|Transaction statement)\b/i.test(line)) {
+          hasSectionMarker = true;
+        }
+        if (/^Date\s*,\s*Description\s*,\s*Category\s*,\s*Money in\/out/i.test(line)) {
+          hasHeaderRow = true;
+          break;
+        }
+      }
+      return hasHeaderRow && hasSectionMarker;
+    },
+
+    /**
+     * Parse a currency-annotated amount string such as "-1,250.00 CZK", "-$95.40",
+     * "-€42.50", or "£19.99" into `{ amount, currency }`.
+     * @param {string} val
+     * @param {string} [fallbackCurrency='EUR']
+     * @returns {{ amount: number, currency: string }}
+     */
+    parseCurrencyAmount(val, fallbackCurrency = 'EUR') {
+      const fallback = String(fallbackCurrency || 'EUR').trim().toUpperCase();
+      if (val === null || val === undefined || val === '') {
+        return { amount: 0, currency: fallback };
+      }
+      let str = String(val).trim();
+      if (!str) return { amount: 0, currency: fallback };
+
+      // Detect currency from explicit 3-letter ISO code or common currency symbols (including UTF-8 mojibake for €)
+      let currency = fallback;
+      const isoMatch = str.match(/\b([A-Z]{3})\b/);
+      if (isoMatch) {
+        currency = isoMatch[1].toUpperCase();
+      } else if (str.includes('€') || str.includes('â‚¬')) {
+        currency = 'EUR';
+      } else if (str.includes('$')) {
+        currency = 'USD';
+      } else if (str.includes('£') || str.includes('Â£')) {
+        currency = 'GBP';
+      }
+
+      const isNeg = /^\s*-/.test(str) || /-\s*[\$€£â‚¬Â£\d]/.test(str);
+      // Remove currency symbols/codes/letters, keeping digits, commas, and dots
+      const numericOnly = str
+        .replace(/â‚¬|Â£/g, '')
+        .replace(/[^0-9.,]/g, '');
+      if (!numericOnly) {
+        return { amount: 0, currency };
+      }
+
+      const mag = Math.abs(this.parseAmount(numericOnly));
+      const amount = isNeg && mag > 0 ? -mag : mag;
+      return { amount, currency };
+    },
+
+    /**
+     * Parse a Revolut Consolidated Statement v2 multi-section CSV into standardized transactions.
+     * Supports multiple currency pockets (e.g. CZK, USD, EUR), duplicate `Money in/out` columns
+     * (reporting currency + native pocket currency), English month dates, and automatic
+     * own-account Exchange -> Internal Transfer marking.
+     * @param {string[]} rawLines
+     * @param {Set<string>} existingKeys
+     * @param {Object} effectiveRules
+     * @returns {{ transactions: Array<Object>, duplicatesCount: number, internalCount: number }}
+     */
+    parseRevolutConsolidatedCSV(rawLines, existingKeys, effectiveRules) {
+      const delimiter = ',';
+      const parsedTransactions = [];
+      let duplicatesCount = 0;
+      let internalCount = 0;
+      const batchOccurrences = new Map();
+
+      // Pass 1: Harvest account IBANs and institution name from summary sections
+      const summaryMetaByPocket = new Map(); // normalized pocket header -> { iban, institution, nature }
+      let institutionName = 'Revolut';
+      let defaultIban = '';
+      let currentSummaryPocket = '';
+      let inStatementsSection = false;
+
+      const parsePocketHeader = (cell0) => {
+        const m = String(cell0 || '').trim().match(/^(.+?)\s*\(([A-Z]{3})\)$/);
+        if (!m) return null;
+        return { rawTitle: cell0.trim(), label: m[1].trim(), currency: m[2].toUpperCase() };
+      };
+
+      for (let i = 0; i < rawLines.length; i++) {
+        const cells = this.parseLine(rawLines[i], delimiter);
+        const c0 = (cells[0] || '').trim();
+        if (!c0 || /^-{3,}$/.test(c0)) continue;
+        if (/^Current Accounts Transaction Statements$/i.test(c0)) {
+          inStatementsSection = true;
+          break;
+        }
+        const pocket = parsePocketHeader(c0);
+        if (pocket) {
+          currentSummaryPocket = pocket.rawTitle.toLowerCase();
+          if (!summaryMetaByPocket.has(currentSummaryPocket)) {
+            summaryMetaByPocket.set(currentSummaryPocket, { iban: '', nature: '' });
+          }
+          continue;
+        }
+        if (/^Account Number/i.test(c0) && cells[1]) {
+          const iban = cells[1].trim();
+          if (iban) {
+            if (!defaultIban) defaultIban = iban;
+            if (currentSummaryPocket && summaryMetaByPocket.has(currentSummaryPocket)) {
+              summaryMetaByPocket.get(currentSummaryPocket).iban = iban;
+            }
+          }
+        } else if (/^Nature of account/i.test(c0) && cells[1]) {
+          if (currentSummaryPocket && summaryMetaByPocket.has(currentSummaryPocket)) {
+            summaryMetaByPocket.get(currentSummaryPocket).nature = cells[1].trim();
+          }
+        } else if (/^Financial institution name/i.test(c0) && cells[1]) {
+          const inst = cells[1].trim();
+          if (inst.toLowerCase().includes('revolut')) institutionName = 'Revolut';
+          else if (inst) institutionName = inst;
+        }
+      }
+
+      // Pass 2: Parse each currency pocket's Transaction statement table
+      let activePocket = null; // { rawTitle, label, currency, accountKey, accountName, accountType }
+      let tableCols = null; // { dateIdx, descIdx, catIdx, moneyIndices, feeIndices }
+      let reachedStatements = !inStatementsSection; // If file starts directly with Transaction statement
+
+      for (let i = 0; i < rawLines.length; i++) {
+        const cells = this.parseLine(rawLines[i], delimiter);
+        const c0 = (cells[0] || '').trim();
+        if (!c0 || cells.every(c => c === '')) continue;
+
+        if (/^Current Accounts Transaction Statements$/i.test(c0)) {
+          reachedStatements = true;
+          tableCols = null;
+          continue;
+        }
+
+        if (!reachedStatements) continue;
+
+        if (/^-{3,}$/.test(c0)) {
+          tableCols = null;
+          continue;
+        }
+
+        // Detect sub-account pocket heading e.g. "Personal Account (EUR)"
+        const pocket = parsePocketHeader(c0);
+        if (pocket && cells.slice(1).every(c => !c)) {
+          const meta = summaryMetaByPocket.get(pocket.rawTitle.toLowerCase()) || {};
+          const iban = meta.iban || defaultIban;
+          const labelLower = `${pocket.label} ${meta.nature || ''}`.toLowerCase();
+          const isSavings = labelLower.includes('saving') || labelLower.includes('flexible') || labelLower.includes('vault');
+          const accountType = isSavings ? 'savings' : 'main';
+          const accountKey = iban ? `${iban} (${pocket.currency})` : `${institutionName} ${pocket.label} (${pocket.currency})`;
+          const accountName = isSavings
+            ? `${institutionName} Savings (${pocket.currency})`
+            : `${institutionName} (${pocket.currency})`;
+          activePocket = {
+            rawTitle: pocket.rawTitle,
+            label: pocket.label,
+            currency: pocket.currency,
+            accountKey,
+            accountName,
+            accountType
+          };
+          tableCols = null;
+          continue;
+        }
+
+        if (/^Transaction statement$/i.test(c0)) {
+          tableCols = null;
+          continue;
+        }
+
+        // Detect table header row: Date,Description,Category,Money in/out,...
+        if (/^Date$/i.test(c0) && cells.some(c => /^Money in\/out$/i.test(c))) {
+          const dateIdx = cells.findIndex(c => /^Date$/i.test(c));
+          const descIdx = cells.findIndex(c => /^Description$/i.test(c));
+          const catIdx = cells.findIndex(c => /^Category$/i.test(c));
+          const moneyIndices = [];
+          const feeIndices = [];
+          cells.forEach((h, idx) => {
+            if (/^Money in\/out$/i.test(h)) moneyIndices.push(idx);
+            if (/^Fees$/i.test(h)) feeIndices.push(idx);
+          });
+          tableCols = { dateIdx, descIdx, catIdx, moneyIndices, feeIndices };
+          continue;
+        }
+
+        // End of table summary row ("Total,,,...")
+        if (/^Total$/i.test(c0)) {
+          tableCols = null;
+          continue;
+        }
+
+        if (!tableCols) continue;
+
+        const rawDate = (cells[tableCols.dateIdx] || '').trim();
+        const date = this.normalizeDate(rawDate);
+        if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) continue;
+
+        const description = (cells[tableCols.descIdx] || '').trim();
+        const rawCategory = tableCols.catIdx >= 0 ? (cells[tableCols.catIdx] || '').trim() : '';
+
+        const pocketCurr = (activePocket && activePocket.currency) || 'EUR';
+        // When Revolut exports dual Money in/out columns (reporting currency + native pocket currency),
+        // the last non-empty Money in/out column is the native pocket currency amount.
+        let nativeAmtObj = { amount: 0, currency: pocketCurr };
+        let reportingAmtObj = null;
+        if (tableCols.moneyIndices.length >= 2) {
+          const rawReporting = (cells[tableCols.moneyIndices[0]] || '').trim();
+          const rawNative = (cells[tableCols.moneyIndices[tableCols.moneyIndices.length - 1]] || '').trim();
+          if (rawReporting) reportingAmtObj = this.parseCurrencyAmount(rawReporting, 'CZK');
+          if (rawNative) {
+            nativeAmtObj = this.parseCurrencyAmount(rawNative, pocketCurr);
+            // Guarantee pocket currency when symbol encoding is ambiguous
+            if (activePocket && activePocket.currency) {
+              nativeAmtObj.currency = activePocket.currency;
+            }
+          } else if (reportingAmtObj) {
+            nativeAmtObj = reportingAmtObj;
+          }
+        } else if (tableCols.moneyIndices.length === 1) {
+          const rawMoney = (cells[tableCols.moneyIndices[0]] || '').trim();
+          nativeAmtObj = this.parseCurrencyAmount(rawMoney, pocketCurr);
+        }
+
+        const amount = nativeAmtObj.amount;
+        const currency = nativeAmtObj.currency || pocketCurr;
+        const displayDate = this.formatDisplayDate(date);
+        const accountKey = (activePocket && activePocket.accountKey) || `${institutionName} (${currency})`;
+        const accountName = (activePocket && activePocket.accountName) || `${institutionName} (${currency})`;
+        const accountType = (activePocket && activePocket.accountType) || 'main';
+
+        // Extract clean merchant/counterparty name from Revolut description
+        let merchant = description;
+        const prefixMatch = description.match(/^(?:Payment from|Transfer to|Transfer from|Card payment to|To|From)\s+(.+)$/i);
+        if (prefixMatch && prefixMatch[1]) {
+          merchant = prefixMatch[1].trim();
+        }
+
+        const cleanAcc = accountKey.replace(/[^a-zA-Z0-9]/g, '_').substring(0, 32);
+        const cleanDesc = (description || merchant).replace(/[^a-zA-Z0-9]/g, '_').substring(0, 44);
+        const baseSig = `revolut_${cleanAcc}_${date}_${amount.toFixed(2)}_${cleanDesc}`;
+        const occ = batchOccurrences.get(baseSig) || 0;
+        batchOccurrences.set(baseSig, occ + 1);
+        const id = `${baseSig}_${occ}`;
+
+        const rawCatLower = rawCategory.toLowerCase();
+        const descLower = description.toLowerCase();
+        const isCurrencyExchange = rawCatLower === 'exchange' ||
+          descLower.startsWith('exchanged to ') ||
+          descLower.startsWith('exchanged from ');
+
+        const tx = {
+          id,
+          dedupKey: id,
+          date,
+          displayDate,
+          account: accountKey,
+          accountType,
+          accountName,
+          amount,
+          currency,
+          originalAmount: reportingAmtObj ? reportingAmtObj.amount : null,
+          originalCurrency: reportingAmtObj ? reportingAmtObj.currency : null,
+          merchant,
+          description,
+          counterpartyAccount: '',
+          counterpartyName: prefixMatch && prefixMatch[1] ? prefixMatch[1].trim() : '',
+          rawTxType: rawCategory,
+          rawCategory,
+          category: 'Other',
+          isInternal: isCurrencyExchange,
+          notes: '',
+          city: '',
+          isDeleted: false,
+          isEdited: false
+        };
+
+        if (!tx.isInternal) {
+          tx.isInternal = this.isInternalTransfer(tx, {});
+        }
+        tx.category = this.categorizeTransaction(tx, effectiveRules);
+        if (tx.category === 'Internal Transfer') {
+          tx.isInternal = true;
+        }
+        tx.isInvestmentTransfer = this.isInvestmentTransfer(tx);
 
         if (existingKeys.has(tx.id)) {
           duplicatesCount++;
@@ -1103,6 +1425,34 @@
         return condensed;
       }
 
+      // Match English month-name dates: "Dec 4, 2025", "December 04, 2025", "4 Dec 2025"
+      const MONTHS = {
+        jan: 1, january: 1, feb: 2, february: 2, mar: 3, march: 3, apr: 4, april: 4,
+        may: 5, jun: 6, june: 6, jul: 7, july: 7, aug: 8, august: 8,
+        sep: 9, sept: 9, september: 9, oct: 10, october: 10, nov: 11, november: 11, dec: 12, december: 12
+      };
+      const cleanMonthStr = str.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
+      const mdyMatch = cleanMonthStr.match(/^([A-Za-z]+)\s+(\d{1,2})\s+(\d{4})$/);
+      if (mdyMatch) {
+        const monthNum = MONTHS[mdyMatch[1].toLowerCase()];
+        const dayNum = parseInt(mdyMatch[2], 10);
+        const yearNum = parseInt(mdyMatch[3], 10);
+        if (monthNum && isValidCalendarDate(yearNum, monthNum, dayNum)) {
+          return `${yearNum}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+        }
+        return '';
+      }
+      const dmyMatch = cleanMonthStr.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})$/);
+      if (dmyMatch) {
+        const dayNum = parseInt(dmyMatch[1], 10);
+        const monthNum = MONTHS[dmyMatch[2].toLowerCase()];
+        const yearNum = parseInt(dmyMatch[3], 10);
+        if (monthNum && isValidCalendarDate(yearNum, monthNum, dayNum)) {
+          return `${yearNum}-${String(monthNum).padStart(2, '0')}-${String(dayNum).padStart(2, '0')}`;
+        }
+        return '';
+      }
+
       return dateStr;
     },
 
@@ -1212,9 +1562,15 @@
 
         return tx;
       } else {
-        // Bank account (Main Checking, Savings, or generic international CSV)
-        const accountNumber = (row['Číslo účtu'] || row['Account'] || row['Account Number'] || '').trim();
-        const rawAccountLabel = (row['Název účtu'] || row['Account'] || '').trim().toLowerCase();
+        // Skip failed / reverted / pending rows from standard Revolut or international exports
+        const rowState = String(row['State'] || row['Status'] || '').trim().toUpperCase();
+        if (rowState === 'REVERTED' || rowState === 'FAILED' || rowState === 'DECLINED' || rowState === 'PENDING') {
+          return null;
+        }
+
+        // Bank account (Main Checking, Savings, Revolut flat CSV, or generic international CSV)
+        const accountNumber = (row['Číslo účtu'] || row['Account'] || row['Account Number'] || row['Product'] || '').trim();
+        const rawAccountLabel = (row['Název účtu'] || row['Account'] || row['Product'] || '').trim().toLowerCase();
         let accountName = 'Main Checking';
         let accType = 'main';
 
@@ -1227,7 +1583,7 @@
           accType = 'credit';
         }
 
-        const rawDate = row['Datum provedení'] || row['Datum zaúčtování'] || row['Date'] || row['Booking Date'] || row['Transaction Date'] || '';
+        const rawDate = row['Datum provedení'] || row['Datum zaúčtování'] || row['Completed Date'] || row['Started Date'] || row['Date'] || row['Booking Date'] || row['Transaction Date'] || '';
         const date = this.normalizeDate(rawDate);
         const displayDate = this.formatDisplayDate(date);
         const amount = this.parseAmount(row['Zaúčtovaná částka'] !== undefined ? row['Zaúčtovaná částka'] : (row['Amount'] !== undefined ? row['Amount'] : row['Value']));
@@ -1360,7 +1716,8 @@
       const combined = `${noteLower} ${descLower} ${msgLower}`;
 
       // 1. Own-account / internal transfer keywords (English + optional Central-European bank presets)
-      if (combined.includes('internal transfer') ||
+      if (rawTypeLower === 'exchange' ||
+          combined.includes('internal transfer') ||
           /\bown account\b/.test(combined) ||
           combined.includes('převod mezi vlastními účty') ||
           combined.includes('prevod mezi vlastnimi ucty') ||
@@ -1643,9 +2000,21 @@
         return 'portfolio';
       }
 
+      // 1b. Revolut Consolidated Statement or Standard Revolut Transaction Statement
+      if (this.isRevolutConsolidatedCSV(rawLines)) {
+        return 'transactions';
+      }
+
       const delim = this.detectDelimiter(rawLines[0]);
       const headers = this.parseLine(rawLines[0], delim).map(h => h.toLowerCase().trim());
       const headerJoined = headers.join(' | ');
+
+      if (
+        (headerJoined.includes('started date') || headerJoined.includes('completed date')) &&
+        headerJoined.includes('amount')
+      ) {
+        return 'transactions';
+      }
 
       // 2. Explicit Central-European / Czech bank or credit card transaction columns
       if (
