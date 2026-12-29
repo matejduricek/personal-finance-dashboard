@@ -501,12 +501,17 @@
       // Resolve brokerage holdings container
       const ibkr = ibkrHoldings || assets.ibkr || { secondary: [], main: [] };
 
-      // 1. Calculate Main Portfolio holdings value
+      // 1. Calculate Main Portfolio holdings value (route Unvested stocks to Non-Liquid)
       let ibkrMainTotal = 0;
+      let unvestedHoldingsTotal = 0;
       if (Array.isArray(ibkr.main)) {
         for (const holding of ibkr.main) {
           const val = this.computeHoldingValue(holding, currency, effectiveRates);
-          ibkrMainTotal += val.marketValue;
+          if (holding && holding.isUnvested) {
+            unvestedHoldingsTotal += val.marketValue;
+          } else {
+            ibkrMainTotal += val.marketValue;
+          }
         }
       }
 
@@ -515,7 +520,11 @@
       if (Array.isArray(ibkr.secondary)) {
         for (const holding of ibkr.secondary) {
           const val = this.computeHoldingValue(holding, currency, effectiveRates);
-          ibkrSecondaryTotal += val.marketValue;
+          if (holding && holding.isUnvested) {
+            unvestedHoldingsTotal += val.marketValue;
+          } else {
+            ibkrSecondaryTotal += val.marketValue;
+          }
         }
       }
 
@@ -527,7 +536,11 @@
           if (Array.isArray(ibkr[accKey])) {
             for (const holding of ibkr[accKey]) {
               const val = this.computeHoldingValue(holding, currency, effectiveRates);
-              ibkrCustomTotal += val.marketValue;
+              if (holding && holding.isUnvested) {
+                unvestedHoldingsTotal += val.marketValue;
+              } else {
+                ibkrCustomTotal += val.marketValue;
+              }
             }
           }
         }
@@ -586,11 +599,15 @@
 
       const liquidTotal = liquidNonIbkrTotal + ibkrMainTotal + ibkrSecondaryTotal + ibkrCustomTotal;
 
-      // 4. Calculate Non-Liquid assets (Unvested RSUs, Pension Funds)
-      let nonLiquidTotal = 0;
+      // 4. Calculate Non-Liquid assets (Unvested RSUs, Unvested Portfolio Stocks, Pension Funds)
+      let nonLiquidTotal = unvestedHoldingsTotal;
       if (Array.isArray(assets.nonLiquid)) {
         for (const asset of assets.nonLiquid) {
           if (!asset || typeof asset !== 'object') continue;
+          // Prevent double counting if virtual IBKR rows are passed in assets.nonLiquid
+          if (asset.isVirtual || (asset.id && String(asset.id).startsWith('ibkr_'))) {
+            continue;
+          }
           if (Number(asset.shares) > 0 && Number(asset.lastPrice) > 0) {
             const pCurr = normalizeCurrencyCode(asset.priceCurrency || asset.holdingCurrency || 'USD') || 'USD';
             const mvInPriceCurr = Number(asset.shares) * Number(asset.lastPrice);

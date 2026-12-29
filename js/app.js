@@ -25,7 +25,7 @@
   global.PFD = global.PFD || {};
 
   // Current dashboard version (keep in sync with GitHub release tag) & repository for update checks
-  const APP_VERSION = 'v0.1.0-beta.11';
+  const APP_VERSION = 'v0.1.2-beta';
   const GITHUB_REPO = 'matejduricek/personal-finance-dashboard';
   const VERSION_CACHE_KEY = 'pfd_version_check_cache';
   const VERSION_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutes
@@ -214,6 +214,7 @@
       this.bindProjectionsControls();
       this.bindRecurringControls();
       this.bindRecurringModal();
+      this.bindAiRecurringBreakdownModal();
       this.bindCSVImport();
       this.bindCsvAccountWizardModal();
       this.bindRecognizedAccounts();
@@ -2577,6 +2578,9 @@
                 ? `${h.portfolioType} · ${h.accountLabel}`
                 : (h.accountLabel || h.portfolioType || h.account || 'Portfolio');
               accPill = `<span class="badge" style="background-color: var(--primary-bg); color: var(--primary); border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent);">${escapeHtml(pLabel)}</span>`;
+              if (h.isUnvested) {
+                accPill += ` <span class="badge" style="background-color: var(--warning-bg); color: var(--warning); border: 1px solid color-mix(in srgb, var(--warning) 32%, transparent); font-size: 0.7rem;" title="Counted under Non-Liquid Assets">Unvested · Non-Liquid</span>`;
+              }
             }
 
             const deleteLabel = h.isRsu ? 'Reset' : 'Delete';
@@ -3062,6 +3066,7 @@
       const priceInput = document.getElementById('asset-holding-last-price');
       const pCurrInput = document.getElementById('asset-holding-price-currency');
       const cbInput = document.getElementById('asset-holding-cost-basis');
+      const unvestedInput = document.getElementById('asset-holding-unvested');
 
       if (!modal || !catInput) return;
 
@@ -3092,6 +3097,9 @@
         cbInput.value = h.costBasisNative !== undefined && h.shares > 0
           ? Math.round(h.costBasisNative * 100) / 100
           : (h.costBasis !== undefined && !found.isRsu ? h.costBasis : '');
+      }
+      if (unvestedInput) {
+        unvestedInput.checked = Boolean(h.isUnvested || (found.isRsu && found.accountKey === 'rsu_unvested'));
       }
 
       this.updateAssetModalCategoryView('investmentHolding');
@@ -3137,7 +3145,8 @@
 
       // Guard: Redirect virtual portfolio rows to the Portfolio Holdings tab
       if (assetId && String(assetId).startsWith('ibkr_') && String(assetId).endsWith('_display')) {
-        const targetAcc = String(assetId).replace(/^ibkr_/, '').replace(/_display$/, '') || 'all';
+        const rawTarget = String(assetId).replace(/^ibkr_/, '').replace(/_display$/, '') || 'all';
+        const targetAcc = rawTarget === 'unvested' ? 'all' : rawTarget;
         this.switchToIbkrTab(targetAcc);
         return;
       }
@@ -3198,6 +3207,8 @@
         // Reset investment holding inputs
         if (holdSymInput) holdSymInput.value = '';
         if (holdNameInput) holdNameInput.value = '';
+        const holdUnvestedCb = document.getElementById('asset-holding-unvested');
+        if (holdUnvestedCb) holdUnvestedCb.checked = false;
         if (holdSharesInput) holdSharesInput.value = '';
         if (holdPriceInput) holdPriceInput.value = '';
         if (holdCbInput) holdCbInput.value = '';
@@ -3504,6 +3515,15 @@
               return;
             }
 
+            const isUnvestedHolding = Boolean(document.getElementById('asset-holding-unvested')?.checked);
+            if (portfolioType === 'RSU_VESTED' && isUnvestedHolding) {
+              accountKey = 'rsu_unvested';
+              accountLabel = 'RSU - Unvested';
+            } else if (portfolioType === 'RSU_UNVESTED' && !isUnvestedHolding) {
+              accountKey = 'rsu_vested';
+              accountLabel = 'RSU - Vested';
+            }
+
             const holdingData = {
               account: accountKey,
               accountLabel,
@@ -3514,7 +3534,8 @@
               lastPrice: lastPriceRaw,
               priceCurrency: priceCurr,
               currency: baseCurr,
-              costBasis: cbParsed
+              costBasis: cbParsed,
+              isUnvested: isUnvestedHolding
             };
 
             if (global.PFD.Assets) {
@@ -3925,8 +3946,17 @@
         });
 
         recTbody.addEventListener('click', (e) => {
+          const btnAi = e.target.closest('.btn-ai-rec-breakdown');
           const btnEdit = e.target.closest('.btn-edit-rec');
           const btnDelete = e.target.closest('.btn-delete-rec');
+
+          if (btnAi) {
+            const itemId = btnAi.dataset.recId;
+            if (itemId) {
+              this.openAiRecurringBreakdownModal(itemId, btnAi);
+            }
+            return;
+          }
 
           if (btnEdit) {
             const itemId = btnEdit.dataset.recId;
@@ -4200,6 +4230,221 @@
     },
 
     /**
+     * Bind the AI Recurring Calculation Breakdown & Recalculate modal
+     */
+    bindAiRecurringBreakdownModal() {
+      const modal = document.getElementById('modal-ai-rec-breakdown');
+      const form = document.getElementById('form-ai-rec-breakdown');
+      const closeBtn = document.getElementById('btn-close-ai-rec-breakdown');
+      const cancelBtn = document.getElementById('btn-cancel-ai-rec-breakdown');
+      const selectAllCb = document.getElementById('ai-rec-select-all');
+      const listEl = document.getElementById('ai-rec-tx-list');
+
+      const updateLivePreview = () => {
+        const ctxData = this._aiRecBreakdownContext;
+        if (!ctxData || !listEl) return;
+        const checkboxes = Array.from(listEl.querySelectorAll('input.ai-rec-tx-cb'));
+        const checkedIds = new Set(checkboxes.filter(cb => cb.checked).map(cb => cb.value));
+        const total = checkboxes.length;
+        const checkedCount = checkedIds.size;
+
+        if (selectAllCb) {
+          selectAllCb.checked = total > 0 && checkedCount === total;
+          selectAllCb.indeterminate = checkedCount > 0 && checkedCount < total;
+        }
+
+        const includedTxs = ctxData.entries
+          .filter(e => checkedIds.has(String(e.tx.id)))
+          .map(e => e.tx);
+
+        const Recurring = global.PFD.Recurring;
+        const Models = global.PFD.Models;
+        const activeCurr = this.state?.settings?.currency || 'EUR';
+        const rates = this.state?.exchangeRates || { EUR: 25.0, USD: 23.0, GBP: 29.5 };
+        const calc = (Recurring && typeof Recurring.computeAmountFromTransactions === 'function')
+          ? Recurring.computeAmountFromTransactions(ctxData.item, includedTxs, this.state)
+          : { amount: 0, monthlyAmount: 0, monthsCount: 0, currency: ctxData.currency };
+
+        const fmtInActive = (val, fromCurr) => {
+          if (!Models || typeof Models.formatCurrency !== 'function') return `${val.toFixed(2)} ${activeCurr}`;
+          const conv = fromCurr === activeCurr ? val : Models.convertCurrency(val, fromCurr, activeCurr, rates);
+          return Models.formatCurrency(conv, activeCurr);
+        };
+
+        const liveAmtEl = document.getElementById('ai-rec-live-amount');
+        const liveMoEl = document.getElementById('ai-rec-live-monthly');
+        const countEl = document.getElementById('ai-rec-selected-count');
+
+        const cadenceSuffix = {
+          'monthly': '/mo',
+          'quarterly': '/qtr',
+          'bi-annually': '/6mo',
+          'annually': '/yr'
+        }[ctxData.cadence || 'monthly'] || '/mo';
+
+        if (liveAmtEl) {
+          liveAmtEl.textContent = `${fmtInActive(calc.amount, calc.currency)}${cadenceSuffix}`;
+        }
+        if (liveMoEl) {
+          liveMoEl.textContent = ctxData.cadence && ctxData.cadence !== 'monthly'
+            ? `Monthly budget impact: ${fmtInActive(calc.monthlyAmount, calc.currency)}/mo`
+            : `Across ${calc.monthsCount} active month${calc.monthsCount === 1 ? '' : 's'}`;
+        }
+        if (countEl) {
+          countEl.textContent = `${checkedCount} of ${total} transaction${total === 1 ? '' : 's'} included`;
+        }
+      };
+
+      this._updateAiRecBreakdownPreview = updateLivePreview;
+
+      if (closeBtn) closeBtn.addEventListener('click', () => this.closeAiRecurringBreakdownModal());
+      if (cancelBtn) cancelBtn.addEventListener('click', () => this.closeAiRecurringBreakdownModal());
+      if (modal) {
+        modal.addEventListener('click', (e) => {
+          if (e.target === modal) this.closeAiRecurringBreakdownModal();
+        });
+      }
+
+      if (selectAllCb) {
+        selectAllCb.addEventListener('change', () => {
+          const cbs = listEl ? Array.from(listEl.querySelectorAll('input.ai-rec-tx-cb')) : [];
+          cbs.forEach(cb => { cb.checked = selectAllCb.checked; });
+          updateLivePreview();
+        });
+      }
+
+      if (listEl) {
+        listEl.addEventListener('change', (e) => {
+          if (e.target && e.target.classList.contains('ai-rec-tx-cb')) {
+            updateLivePreview();
+          }
+        });
+      }
+
+      if (form) {
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const ctxData = this._aiRecBreakdownContext;
+          if (!ctxData || !listEl || !global.PFD.Recurring) {
+            this.closeAiRecurringBreakdownModal();
+            return;
+          }
+
+          const excludedIds = Array.from(listEl.querySelectorAll('input.ai-rec-tx-cb:not(:checked)')).map(cb => cb.value);
+          const res = global.PFD.Recurring.recalculateFromSelectedTransactions(ctxData.item.id, excludedIds, this.state);
+          if (global.PFD.Storage) {
+            this.state = global.PFD.Storage.loadState();
+            global.PFD.state = this.state;
+          }
+          this.advisorReport = null;
+
+          this.closeAiRecurringBreakdownModal();
+          if (res) {
+            this.showToast(
+              `Recalculated "${res.item.name}" from ${res.includedCount} of ${res.totalCount} transaction${res.totalCount === 1 ? '' : 's'}.`,
+              'success',
+              4000
+            );
+          }
+          this.renderDashboardMetrics();
+        });
+      }
+    },
+
+    openAiRecurringBreakdownModal(itemId, triggerEl = null) {
+      const modal = document.getElementById('modal-ai-rec-breakdown');
+      const titleEl = document.getElementById('ai-rec-breakdown-title');
+      const subtitleEl = document.getElementById('ai-rec-breakdown-subtitle');
+      const methodEl = document.getElementById('ai-rec-method-note');
+      const listEl = document.getElementById('ai-rec-tx-list');
+      const saveBtn = document.getElementById('btn-save-ai-rec-breakdown');
+
+      if (!modal || !listEl || !global.PFD.Recurring || typeof global.PFD.Recurring.getContributingTransactions !== 'function') {
+        return;
+      }
+
+      const breakdown = global.PFD.Recurring.getContributingTransactions(itemId, this.state);
+      if (!breakdown) return;
+
+      this._aiRecBreakdownTriggerEl = triggerEl || document.activeElement;
+      this._aiRecBreakdownContext = breakdown;
+
+      if (titleEl) {
+        titleEl.textContent = `AI Calculation Breakdown — ${breakdown.item.name}`;
+      }
+      if (subtitleEl) {
+        subtitleEl.textContent = 'Uncheck any transaction below to exclude it from this recurring calculation and recalculate the budget amount.';
+      }
+      if (methodEl) {
+        methodEl.textContent = breakdown.methodLabel || '';
+      }
+
+      const activeCurr = this.state?.settings?.currency || 'EUR';
+      const rates = this.state?.exchangeRates || { EUR: 25.0, USD: 23.0, GBP: 29.5 };
+      const Models = global.PFD.Models;
+
+      if (breakdown.entries.length === 0) {
+        listEl.innerHTML = `<div class="text-muted" style="padding: 1.25rem; text-align: center; font-size: 0.84rem;">No matching CSV transactions found for this recurring item.</div>`;
+        if (saveBtn) saveBtn.disabled = true;
+      } else {
+        if (saveBtn) saveBtn.disabled = false;
+        listEl.innerHTML = breakdown.entries.map(({ tx, included }) => {
+          const txCurr = String(tx.currency || 'CZK').trim().toUpperCase();
+          const absAmt = Math.abs(Number(tx.amount) || 0);
+          const dispAmt = (Models && typeof Models.convertCurrency === 'function' && txCurr !== activeCurr)
+            ? Models.convertCurrency(absAmt, txCurr, activeCurr, rates)
+            : absAmt;
+          const formatted = (Models && typeof Models.formatCurrency === 'function')
+            ? Models.formatCurrency(dispAmt, activeCurr)
+            : `${absAmt.toFixed(2)} ${txCurr}`;
+          const nativeSub = txCurr !== activeCurr
+            ? ` (${absAmt.toFixed(2)} ${txCurr})`
+            : '';
+          const accLabel = tx.accountName || tx.account || 'Account';
+          const payee = tx.merchant || tx.counterpartyName || tx.description || '—';
+          const desc = [tx.description, tx.notes].filter(Boolean).join(' · ');
+
+          return `
+            <label style="display: flex; align-items: flex-start; gap: 0.65rem; padding: 0.65rem 0.8rem; border-radius: 8px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color); cursor: pointer;">
+              <input type="checkbox" class="ai-rec-tx-cb" value="${escapeHtml(tx.id)}" ${included ? 'checked' : ''} style="margin-top: 0.2rem; flex-shrink: 0;">
+              <div style="flex: 1; min-width: 0;">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap;">
+                  <div style="display: flex; align-items: center; gap: 0.45rem; flex-wrap: wrap;">
+                    <span style="font-weight: 600; font-size: 0.85rem; color: var(--text-primary);">${escapeHtml(payee)}</span>
+                    <span class="badge-mini" style="font-size: 0.7rem; padding: 0.08rem 0.4rem; border-radius: 6px; background: var(--bg-surface); border: 1px solid var(--border-color); color: var(--text-secondary);">${escapeHtml(accLabel)}</span>
+                    <span class="text-muted" style="font-size: 0.75rem;">${escapeHtml(tx.displayDate || tx.date || '')}</span>
+                  </div>
+                  <span class="tabular-nums tx-negative" style="font-weight: 700; font-size: 0.85rem; white-space: nowrap;">-${escapeHtml(formatted)}${nativeSub ? `<span class="text-muted" style="font-weight: 400; font-size: 0.72rem;">${escapeHtml(nativeSub)}</span>` : ''}</span>
+                </div>
+                ${desc ? `<div class="text-muted" style="font-size: 0.76rem; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(desc)}">${escapeHtml(desc)}</div>` : ''}
+              </div>
+            </label>
+          `;
+        }).join('');
+      }
+
+      if (typeof this._updateAiRecBreakdownPreview === 'function') {
+        this._updateAiRecBreakdownPreview();
+      }
+
+      modal.classList.remove('hidden');
+      if (saveBtn && !saveBtn.disabled && typeof saveBtn.focus === 'function') {
+        try { saveBtn.focus(); } catch (_) {}
+      }
+    },
+
+    closeAiRecurringBreakdownModal() {
+      const modal = document.getElementById('modal-ai-rec-breakdown');
+      if (modal) modal.classList.add('hidden');
+      this._aiRecBreakdownContext = null;
+      const trigger = this._aiRecBreakdownTriggerEl;
+      this._aiRecBreakdownTriggerEl = null;
+      if (trigger && typeof trigger.focus === 'function' && document.contains(trigger)) {
+        try { trigger.focus(); } catch (_) {}
+      }
+    },
+
+    /**
      * Render Smart Suggestions Panel
      */
     renderSmartSuggestions() {
@@ -4412,13 +4657,13 @@
           const csvMeta = Recurring.getCsvAnalysisMeta(item, this.state.transactions || []);
           if (csvMeta && csvMeta.isAuto) {
             aiCsvBadge = `
-              <span class="ai-csv-badge-trigger" tabindex="0" aria-label="${escapeHtml(csvMeta.title)}">
+              <button type="button" class="ai-csv-badge-trigger btn-ai-rec-breakdown" data-rec-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(csvMeta.title)} — Click to inspect transactions and recalculate">
                 <span class="ai-csv-badge-text" aria-hidden="true">AI</span>
                 <div class="ai-csv-tooltip" role="tooltip">
                   <div class="ai-csv-tooltip-title">${escapeHtml(csvMeta.title)}</div>
-                  <div class="ai-csv-tooltip-body">${escapeHtml(csvMeta.detail)}</div>
+                  <div class="ai-csv-tooltip-body">${escapeHtml(csvMeta.detail)}<br><strong style="color: var(--primary);">Click to inspect transactions &amp; recalculate</strong></div>
                 </div>
-              </span>
+              </button>
             `;
           }
         }
@@ -7133,6 +7378,7 @@
 
       const getActiveModalEntry = () => {
         const modalEntries = [
+          { id: 'modal-ai-rec-breakdown', close: () => this.closeAiRecurringBreakdownModal() },
           { id: 'modal-similar-tx-confirm', close: () => this.closeSimilarTxConfirmModal() },
           { id: 'modal-csv-account-wizard', close: () => this.closeCsvAccountWizard(true) },
           { id: 'confirm-dialog', close: () => this.closeConfirmDialog() },

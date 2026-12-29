@@ -2546,6 +2546,19 @@ html, body {
   transform: translateY(0);
 }
 
+button.ai-csv-badge-trigger.btn-ai-rec-breakdown {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.ai-csv-badge-trigger.btn-ai-rec-breakdown:hover .ai-csv-badge-text {
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.28);
+}
+
 .ai-csv-tooltip-title {
   font-weight: 700;
   font-size: 0.76rem;

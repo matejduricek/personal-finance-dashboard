@@ -19,7 +19,7 @@
       <div class="brand-text-wrap">
         <h1 class="brand-title">Personal Finance Dashboard</h1>
         <div class="brand-version-row">
-          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.0-beta.11</button>
+          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.2-beta</button>
           <a id="app-update-badge" class="brand-update-badge hidden" href="https://github.com/matejduricek/personal-finance-dashboard/releases" target="_blank" rel="noopener noreferrer" title="A newer version is available on GitHub">
             Update Available
           </a>
@@ -1844,6 +1844,13 @@
                 <input type="number" id="asset-holding-cost-basis" step="0.01" min="0" class="form-input" placeholder="Optional cost basis">
               </div>
             </div>
+
+            <div class="form-group checkbox-group" style="margin-top: 0.65rem;">
+              <label class="checkbox-label" for="asset-holding-unvested">
+                <input type="checkbox" id="asset-holding-unvested">
+                <span><strong>Unvested stock</strong> &mdash; count under Non-Liquid Assets instead of Liquid</span>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -2489,6 +2496,51 @@
         <div class="modal-footer" style="justify-content: space-between;">
           <button type="button" id="btn-skip-similar-tx" class="btn btn-ghost">Keep Only This One</button>
           <button type="submit" id="btn-apply-similar-tx" class="btn btn-primary">Apply to Selected</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- AI Recurring Calculation Breakdown & Recalculate Modal -->
+  <div id="modal-ai-rec-breakdown" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ai-rec-breakdown-title" style="z-index: 1200;">
+    <div class="modal-content" style="max-width: 760px;">
+      <div class="modal-header">
+        <div>
+          <h3 id="ai-rec-breakdown-title" style="margin: 0;">AI Calculation Breakdown</h3>
+          <p id="ai-rec-breakdown-subtitle" class="text-muted" style="margin: 0.2rem 0 0 0; font-size: 0.82rem;">Review the CSV transactions included in this recurring calculation. Uncheck any transaction to exclude it and recalculate.</p>
+        </div>
+        <button type="button" id="btn-close-ai-rec-breakdown" class="btn-close-modal" aria-label="Close AI calculation breakdown">&times;</button>
+      </div>
+
+      <form id="form-ai-rec-breakdown">
+        <div class="modal-body" style="max-height: 62vh; overflow-y: auto;">
+          <div id="ai-rec-breakdown-calc-bar" style="display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 0.85rem; padding: 0.75rem 0.9rem; border-radius: 9px; background: var(--bg-surface-elevated); border: 1px solid var(--border-color);">
+            <div>
+              <div class="text-muted" style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.03em;">Recalculated Amount</div>
+              <div id="ai-rec-live-amount" class="tabular-nums" style="font-size: 1.08rem; font-weight: 700; color: var(--text-primary);">—</div>
+            </div>
+            <div style="text-align: right;">
+              <div id="ai-rec-live-monthly" class="tabular-nums" style="font-size: 0.85rem; font-weight: 600; color: var(--primary);">—</div>
+              <div id="ai-rec-selected-count" class="text-muted" style="font-size: 0.76rem;">0 of 0 included</div>
+            </div>
+          </div>
+
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.65rem; padding: 0 0.2rem;">
+            <label style="display: inline-flex; align-items: center; gap: 0.45rem; cursor: pointer; font-size: 0.82rem; font-weight: 600; color: var(--text-primary); margin: 0;">
+              <input type="checkbox" id="ai-rec-select-all">
+              <span>Include all transactions</span>
+            </label>
+            <span id="ai-rec-method-note" class="text-muted" style="font-size: 0.75rem;"></span>
+          </div>
+
+          <div id="ai-rec-tx-list" style="display: flex; flex-direction: column; gap: 0.5rem;">
+            <!-- Populated dynamically by app.js -->
+          </div>
+        </div>
+
+        <div class="modal-footer" style="justify-content: space-between;">
+          <button type="button" id="btn-cancel-ai-rec-breakdown" class="btn btn-ghost">Cancel</button>
+          <button type="submit" id="btn-save-ai-rec-breakdown" class="btn btn-primary">Save Recalculated Amount</button>
         </div>
       </form>
     </div>

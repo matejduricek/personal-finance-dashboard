@@ -751,14 +751,23 @@
       // Synthesize dynamic display rows for Main and Secondary Portfolio (reusing precomputed portfolioDeltas)
       const ibkrData = this.getIbkrHoldings(st, curr, effectiveRates, portfolioDeltas);
 
-      const ibkrMainHoldingsList = (ibkrData.main || []).map(h => h.symbol).join(', ');
-      const ibkrMainCount = (ibkrData.main || []).length;
+      const mainLiquidHoldings = (ibkrData.main || []).filter(h => !h.isUnvested);
+      const secLiquidHoldings = (ibkrData.secondary || []).filter(h => !h.isUnvested);
+      const allUnvestedHoldings = (ibkrData.all || []).filter(h => h && h.isUnvested);
+
+      const mainLiquidMv = mainLiquidHoldings.reduce((s, h) => s + (Number(h.marketValue) || 0), 0) +
+        (ibkrData.totals.main.cashDelta || 0);
+      const secLiquidMv = secLiquidHoldings.reduce((s, h) => s + (Number(h.marketValue) || 0), 0) +
+        (ibkrData.totals.secondary.cashDelta || 0);
+
+      const ibkrMainHoldingsList = mainLiquidHoldings.map(h => h.symbol).join(', ');
+      const ibkrMainCount = mainLiquidHoldings.length;
       const ibkrMainNote = ibkrMainCount > 0
         ? `${ibkrMainHoldingsList} (${ibkrMainCount} holding${ibkrMainCount === 1 ? '' : 's'})`
         : 'No holdings yet';
 
-      const ibkrSecHoldingsList = (ibkrData.secondary || []).map(h => h.symbol).join(', ');
-      const ibkrSecCount = (ibkrData.secondary || []).length;
+      const ibkrSecHoldingsList = secLiquidHoldings.map(h => h.symbol).join(', ');
+      const ibkrSecCount = secLiquidHoldings.length;
       const ibkrSecNote = ibkrSecCount > 0
         ? `${ibkrSecHoldingsList} (${ibkrSecCount} holding${ibkrSecCount === 1 ? '' : 's'})`
         : 'No holdings yet';
@@ -770,13 +779,13 @@
         id: 'ibkr_main_display',
         name: `${mainMeta.portfolioType || 'Brokerage'} - ${mainMeta.label || 'Main Portfolio'}`,
         category: 'liquid',
-        originalValue: ibkrData.totals.main.marketValue,
-        baselineValue: ibkrData.totals.main.marketValue,
+        originalValue: mainLiquidMv,
+        baselineValue: mainLiquidMv,
         delta: 0,
         currency: curr,
         targetCurrency: curr,
-        valueInTargetCurrency: ibkrData.totals.main.marketValue,
-        value: ibkrData.totals.main.marketValue,
+        valueInTargetCurrency: mainLiquidMv,
+        value: mainLiquidMv,
         institution: mainMeta.portfolioType || 'Brokerage',
         note: ibkrMainNote,
         isVirtual: true,
@@ -788,13 +797,13 @@
         id: 'ibkr_secondary_display',
         name: `${secMeta.portfolioType || 'Brokerage'} - ${secMeta.label || 'Secondary Portfolio'}`,
         category: 'liquid',
-        originalValue: ibkrData.totals.secondary.marketValue,
-        baselineValue: ibkrData.totals.secondary.marketValue,
+        originalValue: secLiquidMv,
+        baselineValue: secLiquidMv,
         delta: 0,
         currency: curr,
         targetCurrency: curr,
-        valueInTargetCurrency: ibkrData.totals.secondary.marketValue,
-        value: ibkrData.totals.secondary.marketValue,
+        valueInTargetCurrency: secLiquidMv,
+        value: secLiquidMv,
         institution: secMeta.portfolioType || 'Brokerage',
         note: ibkrSecNote,
         isVirtual: true,
@@ -804,29 +813,28 @@
 
       const includeVirtualIbkr = options.includeVirtualIbkr !== false;
       const virtualIbkrRows = [];
-      if (ibkrMainCount > 0 || ibkrData.totals.main.marketValue !== 0) virtualIbkrRows.push(ibkrMainRow);
-      if (ibkrSecCount > 0 || ibkrData.totals.secondary.marketValue !== 0) virtualIbkrRows.push(ibkrSecondaryRow);
+      if (ibkrMainCount > 0 || mainLiquidMv !== 0) virtualIbkrRows.push(ibkrMainRow);
+      if (ibkrSecCount > 0 || secLiquidMv !== 0) virtualIbkrRows.push(ibkrSecondaryRow);
       if (ibkrData.accounts && typeof ibkrData.accounts === 'object') {
         Object.keys(ibkrData.accounts).forEach(accKey => {
           if (accKey === 'main' || accKey === 'secondary') return;
-          const accHoldings = ibkrData.accounts[accKey] || [];
+          const accHoldings = (ibkrData.accounts[accKey] || []).filter(h => !h.isUnvested);
+          if (accHoldings.length === 0) return;
           const accMeta = (ibkrData.accountMeta && ibkrData.accountMeta[accKey]) || { key: accKey, label: accKey, portfolioType: 'Portfolio' };
-          const accTotals = (ibkrData.totals.byAccount && ibkrData.totals.byAccount[accKey]) || { marketValue: 0 };
+          const accLiquidMv = accHoldings.reduce((s, h) => s + (Number(h.marketValue) || 0), 0);
           const symList = accHoldings.map(h => h.symbol).join(', ');
-          const accNote = accHoldings.length > 0
-            ? `${symList} (${accHoldings.length} holding${accHoldings.length === 1 ? '' : 's'})`
-            : 'No holdings yet';
+          const accNote = `${symList} (${accHoldings.length} holding${accHoldings.length === 1 ? '' : 's'})`;
           virtualIbkrRows.push({
             id: `ibkr_${accKey}_display`,
             name: `${accMeta.portfolioType || 'Portfolio'} - ${accMeta.label || accKey}`,
             category: 'liquid',
-            originalValue: accTotals.marketValue,
-            baselineValue: accTotals.marketValue,
+            originalValue: accLiquidMv,
+            baselineValue: accLiquidMv,
             delta: 0,
             currency: curr,
             targetCurrency: curr,
-            valueInTargetCurrency: accTotals.marketValue,
-            value: accTotals.marketValue,
+            valueInTargetCurrency: accLiquidMv,
+            value: accLiquidMv,
             institution: accMeta.portfolioType || 'Investment Portfolio',
             note: accNote,
             isVirtual: true,
@@ -837,21 +845,47 @@
           });
         });
       }
+
+      const virtualUnvestedRows = [];
+      if (includeVirtualIbkr && allUnvestedHoldings.length > 0) {
+        const unvestedMv = allUnvestedHoldings.reduce((s, h) => s + (Number(h.marketValue) || 0), 0);
+        const symList = allUnvestedHoldings.map(h => h.symbol).join(', ');
+        virtualUnvestedRows.push({
+          id: 'ibkr_unvested_display',
+          name: 'Unvested Portfolio Stocks',
+          category: 'nonLiquid',
+          originalValue: unvestedMv,
+          baselineValue: unvestedMv,
+          delta: 0,
+          currency: curr,
+          targetCurrency: curr,
+          valueInTargetCurrency: unvestedMv,
+          value: unvestedMv,
+          institution: 'Investment Portfolio',
+          note: `${symList} (${allUnvestedHoldings.length} unvested holding${allUnvestedHoldings.length === 1 ? '' : 's'})`,
+          isVirtual: true,
+          isVirtualIbkr: true,
+          isUnvestedGroup: true,
+          account: 'all'
+        });
+      }
+
       const liquidWithIbkr = includeVirtualIbkr ? [...rawLiquid, ...virtualIbkrRows] : rawLiquid;
+      const nonLiquidWithUnvested = includeVirtualIbkr ? [...nonLiquid, ...virtualUnvestedRows] : nonLiquid;
 
       const sum = arr => arr.reduce((acc, a) => acc + a.valueInTargetCurrency, 0);
       const liquidTotal = sum(liquidWithIbkr);
-      const nonLiquidTotal = sum(nonLiquid);
+      const nonLiquidTotal = sum(nonLiquidWithUnvested);
       const depositsTotal = sum(deposits);
       const realEstateTotal = sum(realEstate);
 
       return {
         liquid: liquidWithIbkr,
         liquidNonIbkr: rawLiquid,
-        nonLiquid,
+        nonLiquid: nonLiquidWithUnvested,
         deposits,
         realEstate,
-        all: [...liquidWithIbkr, ...nonLiquid, ...deposits, ...realEstate],
+        all: [...liquidWithIbkr, ...nonLiquidWithUnvested, ...deposits, ...realEstate],
         totals: {
           liquid: liquidTotal,
           liquidNonIbkr: sum(rawLiquid),
@@ -934,6 +968,7 @@
           marketValue: marketValueTarget,
           unrealizedPnL: unrealizedPnLTarget,
           pnlPercent,
+          isUnvested: Boolean(holding.isUnvested),
           targetCurrency: curr
         };
       };
@@ -967,20 +1002,24 @@
       const mainCashDelta = deltas.ibkr_main || 0;
       const secCashDelta = deltas.ibkr_secondary || 0;
 
-      const mainMv = sumMv(main) + (Models ? Models.convertCurrency(mainCashDelta, 'CZK', curr, effectiveRates) : mainCashDelta);
+      const mainCashDeltaTarget = Models ? Models.convertCurrency(mainCashDelta, 'CZK', curr, effectiveRates) : mainCashDelta;
+      const secCashDeltaTarget = Models ? Models.convertCurrency(secCashDelta, 'CZK', curr, effectiveRates) : secCashDelta;
+      const mainMv = sumMv(main) + mainCashDeltaTarget;
       const mainCb = sumCb(main);
-      const secMv = sumMv(secondary) + (Models ? Models.convertCurrency(secCashDelta, 'CZK', curr, effectiveRates) : secCashDelta);
+      const secMv = sumMv(secondary) + secCashDeltaTarget;
       const secCb = sumCb(secondary);
 
       const byAccount = {
         main: {
           marketValue: mainMv,
+          cashDelta: mainCashDeltaTarget,
           costBasis: mainCb,
           unrealizedPnL: mainMv - mainCb,
           pnlPercent: mainCb > 0 ? ((mainMv - mainCb) / mainCb) * 100 : 0
         },
         secondary: {
           marketValue: secMv,
+          cashDelta: secCashDeltaTarget,
           costBasis: secCb,
           unrealizedPnL: secMv - secCb,
           pnlPercent: secCb > 0 ? ((secMv - secCb) / secCb) * 100 : 0
@@ -2358,7 +2397,8 @@
         marketValue: Math.round(marketValue * 100) / 100,
         avgPrice: Math.round(avgPrice * 100) / 100,
         dailyPnL: Number(holdingData.dailyPnL || 0),
-        unrealizedPnL: Math.round(unrealizedPnL * 100) / 100
+        unrealizedPnL: Math.round(unrealizedPnL * 100) / 100,
+        isUnvested: Boolean(holdingData.isUnvested)
       };
 
       state.assets.ibkr[accountKey].push(newHolding);
@@ -2460,7 +2500,8 @@
         costBasis: Math.round(costBasis * 100) / 100,
         marketValue: Math.round(marketValue * 100) / 100,
         avgPrice: Math.round(avgPrice * 100) / 100,
-        unrealizedPnL: Math.round(unrealizedPnL * 100) / 100
+        unrealizedPnL: Math.round(unrealizedPnL * 100) / 100,
+        isUnvested: updates.isUnvested !== undefined ? Boolean(updates.isUnvested) : Boolean(holding.isUnvested)
       });
 
       if (targetAccount === currentAccount) {
