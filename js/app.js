@@ -25,7 +25,7 @@
   global.PFD = global.PFD || {};
 
   // Current dashboard version (keep in sync with GitHub release tag) & repository for update checks
-  const APP_VERSION = 'v0.1.0-beta.9';
+  const APP_VERSION = 'v0.1.0-beta.10';
   const GITHUB_REPO = 'matejduricek/personal-finance-dashboard';
   const VERSION_CACHE_KEY = 'pfd_version_check_cache';
   const VERSION_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -3966,12 +3966,17 @@
       const btnClose = document.getElementById('btn-close-rec-modal');
       const btnCancel = document.getElementById('btn-cancel-rec-modal');
       const recCurrSelect = document.getElementById('rec-currency');
-      const recCurrLabel = document.getElementById('rec-curr-label');
+      const recCadenceSelect = document.getElementById('rec-cadence');
+      const recAmountInput = document.getElementById('rec-amount');
 
-      if (recCurrSelect && recCurrLabel) {
-        recCurrSelect.addEventListener('change', () => {
-          recCurrLabel.textContent = recCurrSelect.value || 'EUR';
-        });
+      if (recCurrSelect) {
+        recCurrSelect.addEventListener('change', () => this.updateRecurringAmountCadenceUI());
+      }
+      if (recCadenceSelect) {
+        recCadenceSelect.addEventListener('change', () => this.updateRecurringAmountCadenceUI());
+      }
+      if (recAmountInput) {
+        recAmountInput.addEventListener('input', () => this.updateRecurringAmountCadenceUI());
       }
 
       const close = () => this.closeRecurringModal();
@@ -4089,9 +4094,59 @@
         document.getElementById('rec-notes').value = '';
       }
 
+      this.updateRecurringAmountCadenceUI();
+
       if (modal) modal.classList.remove('hidden');
       const nameInput = document.getElementById('rec-name');
       if (nameInput) setTimeout(() => nameInput.focus(), 50);
+    },
+
+    /**
+     * Update recurring modal amount label (Monthly / Quarterly / Bi-Annual / Annual)
+     * and live monthly-equivalent preview based on selected Renewal Cadence & Currency.
+     */
+    updateRecurringAmountCadenceUI() {
+      const cadenceEl = document.getElementById('rec-cadence');
+      const currEl = document.getElementById('rec-currency');
+      const amountEl = document.getElementById('rec-amount');
+      const typeLabelEl = document.getElementById('rec-amount-type-label');
+      const currLabelEl = document.getElementById('rec-curr-label');
+      const previewEl = document.getElementById('rec-monthly-preview');
+
+      const cadence = cadenceEl ? cadenceEl.value : 'monthly';
+      const currency = currEl ? (currEl.value || 'EUR') : 'EUR';
+      const amount = amountEl ? parseFloat(amountEl.value) : NaN;
+
+      const labelByCadence = {
+        'monthly': 'Monthly Amount',
+        'quarterly': 'Quarterly Amount',
+        'bi-annually': 'Bi-Annual Amount',
+        'annually': 'Annual Amount'
+      };
+      const divisor = (global.PFD.Recurring && typeof global.PFD.Recurring.getCadenceDivisor === 'function')
+        ? global.PFD.Recurring.getCadenceDivisor(cadence)
+        : (cadence === 'annually' ? 12 : (cadence === 'bi-annually' ? 6 : (cadence === 'quarterly' ? 3 : 1)));
+
+      if (typeLabelEl) typeLabelEl.textContent = labelByCadence[cadence] || 'Monthly Amount';
+      if (currLabelEl) currLabelEl.textContent = currency;
+
+      if (previewEl) {
+        if (divisor > 1) {
+          if (Number.isFinite(amount) && amount > 0) {
+            const monthlyEquiv = amount / divisor;
+            const formatted = (global.PFD.Models && typeof global.PFD.Models.formatCurrency === 'function')
+              ? global.PFD.Models.formatCurrency(monthlyEquiv, currency)
+              : `${monthlyEquiv.toFixed(2)} ${currency}`;
+            previewEl.textContent = `≈ ${formatted} / month (÷ ${divisor} from ${cadence} cadence)`;
+          } else {
+            previewEl.textContent = `Monthly budget impact will be calculated as amount ÷ ${divisor}.`;
+          }
+          previewEl.classList.remove('hidden');
+        } else {
+          previewEl.textContent = '';
+          previewEl.classList.add('hidden');
+        }
+      }
     },
 
     openRecurringModalFromSuggestion(sug, triggerEl = null) {
@@ -4123,6 +4178,8 @@
       if (cadenceEl) cadenceEl.value = existingItem?.cadence || 'monthly';
       document.getElementById('rec-active').checked = true;
       document.getElementById('rec-notes').value = sug.reason || '';
+
+      this.updateRecurringAmountCadenceUI();
 
       if (modal) modal.classList.remove('hidden');
       const amountInput = document.getElementById('rec-amount');
@@ -4243,10 +4300,19 @@
       const Recurring = global.PFD.Recurring;
 
       const toActiveCurr = (item) => {
-        const amt = Number(item?.amount || 0);
+        const monthlyAmt = (Recurring && typeof Recurring.getMonthlyAmount === 'function')
+          ? Recurring.getMonthlyAmount(item)
+          : Number(item?.amount || 0);
         const itemCurr = String(item?.currency || 'CZK').trim().toUpperCase();
-        if (!Models || itemCurr === activeCurr) return amt;
-        return Models.convertCurrency(amt, itemCurr, activeCurr, rates);
+        if (!Models || itemCurr === activeCurr) return monthlyAmt;
+        return Models.convertCurrency(monthlyAmt, itemCurr, activeCurr, rates);
+      };
+
+      const toActiveBilledCurr = (item) => {
+        const rawAmt = Number(item?.amount || 0);
+        const itemCurr = String(item?.currency || 'CZK').trim().toUpperCase();
+        if (!Models || itemCurr === activeCurr) return rawAmt;
+        return Models.convertCurrency(rawAmt, itemCurr, activeCurr, rates);
       };
 
       const formatActive = (val) => {
@@ -4356,6 +4422,17 @@
         }
 
         const formattedAmount = formatActive(toActiveCurr(item));
+        const cadenceDivisor = (Recurring && typeof Recurring.getCadenceDivisor === 'function')
+          ? Recurring.getCadenceDivisor(cadenceKey)
+          : 1;
+        const cadencePeriodSuffix = {
+          'quarterly': '/qtr',
+          'bi-annually': '/6mo',
+          'annually': '/yr'
+        }[cadenceKey] || '';
+        const billedSubHtml = cadenceDivisor > 1
+          ? `<div class="text-muted" style="font-size: 0.72rem; font-weight: 500;">${escapeHtml(formatActive(toActiveBilledCurr(item)))}${cadencePeriodSuffix}</div>`
+          : '';
 
         return `
           <tr class="${isPaused ? 'rec-item-paused' : ''}" id="row-${escapeHtml(item.id)}" data-cadence="${escapeHtml(cadenceKey)}">
@@ -4376,7 +4453,10 @@
             </td>
             <td>${groupBadge}</td>
             <td>${paidBadge}</td>
-            <td class="th-amount tabular-nums" style="font-weight: 700;">${escapeHtml(formattedAmount)}</td>
+            <td class="th-amount tabular-nums" style="font-weight: 700;">
+              <div>${escapeHtml(formattedAmount)}<span class="text-muted" style="font-size: 0.72rem; font-weight: 500;">/mo</span></div>
+              ${billedSubHtml}
+            </td>
             <td class="th-actions">
               <div style="display: flex; gap: 0.35rem; justify-content: flex-end;">
                 <button type="button" class="btn btn-sm btn-ghost btn-edit-rec" data-rec-id="${escapeHtml(item.id)}" title="Edit recurring item">
@@ -4403,12 +4483,15 @@
       const Models = global.PFD && global.PFD.Models;
       const rates = this.state?.exchangeRates;
       const amountInCzk = (item) => {
-        const raw = Number(item?.amount) || 0;
+        const Recurring = global.PFD && global.PFD.Recurring;
+        const monthly = (Recurring && typeof Recurring.getMonthlyAmount === 'function')
+          ? Recurring.getMonthlyAmount(item)
+          : (Number(item?.amount) || 0);
         const curr = String(item?.currency || 'CZK').trim().toUpperCase();
         if (curr !== 'CZK' && Models && typeof Models.convertCurrency === 'function') {
-          return Models.convertCurrency(raw, curr, 'CZK', rates);
+          return Models.convertCurrency(monthly, curr, 'CZK', rates);
         }
-        return raw;
+        return monthly;
       };
       const col = this.recView.sortColumn;
       if (!col) {
@@ -7405,6 +7488,41 @@
       const retTile = document.getElementById('advisor-tile-retirement');
       if (retTile) retTile.classList.add('hidden');
 
+      const buildHoverPopover = (details, fallback = {}) => {
+        const src = (details && typeof details === 'object') ? details : fallback;
+        const title = src.title || fallback.title || 'Details';
+        const summary = src.summary || fallback.summary || '';
+        const metrics = Array.isArray(src.metrics) && src.metrics.length > 0
+          ? src.metrics
+          : (Array.isArray(fallback.metrics) ? fallback.metrics : []);
+        const highlights = Array.isArray(src.highlights) && src.highlights.length > 0
+          ? src.highlights
+          : (Array.isArray(fallback.highlights) ? fallback.highlights : []);
+        const highlightsTitle = src.highlightsTitle || fallback.highlightsTitle || '';
+
+        const metricsHtml = metrics.length > 0
+          ? `<div class="advisor-hover-metrics">${metrics.slice(0, 4).map(m => `
+              <div class="advisor-hover-metric">
+                <span class="advisor-hover-metric-label">${escapeHtml(m.label)}</span>
+                <span class="advisor-hover-metric-val tabular-nums">${escapeHtml(m.value)}</span>
+              </div>
+            `).join('')}</div>`
+          : '';
+        const listHtml = highlights.length > 0
+          ? `${highlightsTitle ? `<div class="advisor-hover-list-title">${escapeHtml(highlightsTitle)}</div>` : ''}
+             <ul class="advisor-hover-list">${highlights.slice(0, 4).map(h => `<li>${escapeHtml(h)}</li>`).join('')}</ul>`
+          : '';
+
+        return `
+          <div class="advisor-hover-popover" role="tooltip">
+            <div class="advisor-hover-title">${escapeHtml(title)}</div>
+            ${summary ? `<p class="advisor-hover-summary">${escapeHtml(summary)}</p>` : ''}
+            ${metricsHtml}
+            ${listHtml}
+          </div>
+        `;
+      };
+
       // 5. Left Column: Spending Radar & Anomalies list
       const radarContainer = document.getElementById('advisor-card-radar-content');
       const anomalyCountEl = document.getElementById('advisor-card-anomaly-count');
@@ -7416,13 +7534,30 @@
         data.spikes.slice(0, 2).forEach(spike => {
           const excessStr = fmt(spike.excessAmount);
           const ratioStr = spike.ratio ? `${Number(spike.ratio).toFixed(1)}x baseline` : 'Above baseline';
+          const spikeTopTxs = Array.isArray(spike.topTransactions)
+            ? spike.topTransactions.map(t => `${t.date || ''} · ${t.merchant || 'Transaction'}: ${fmt(Math.abs(Number(t.amount) || 0))}`)
+            : [];
+          const spikeHover = buildHoverPopover(spike.hoverDetails, {
+            title: `${spike.category || 'Category'} Spending Spike${spike.month ? ` (${spike.month})` : ''}`,
+            summary: spike.message || `${spike.category} exceeded its rolling historical baseline by +${excessStr} (${ratioStr}).`,
+            metrics: [
+              { label: spike.isProjectedSpike ? 'Projected Spend' : 'Actual Spend', value: fmt(spike.isProjectedSpike ? spike.projectedSpend : spike.currentSpend) },
+              { label: 'Rolling Baseline', value: fmt(spike.baselineMean) },
+              { label: 'Excess', value: `+${excessStr}` },
+              { label: 'Transactions', value: `${spike.txCount || 0}${spike.month ? ` in ${spike.month}` : ''}` }
+            ],
+            highlights: spikeTopTxs,
+            highlightsTitle: spikeTopTxs.length > 0 ? 'Top Contributing Transactions' : ''
+          });
           radarItems.push(`
-            <div class="advisor-radar-row">
+            <div class="advisor-radar-row" tabindex="0">
               <div class="advisor-radar-info">
                 <span class="advisor-tag ${spike.severity === 'critical' ? 'tag-danger' : 'tag-warning'}">Spike</span>
                 <strong class="advisor-radar-target">${escapeHtml(spike.category)}: +${escapeHtml(excessStr)} excess</strong>
+                <span class="advisor-hover-hint" aria-hidden="true">i</span>
               </div>
               <span class="advisor-radar-meta text-muted">${escapeHtml(ratioStr)}</span>
+              ${spikeHover}
             </div>
           `);
         });
@@ -7433,13 +7568,27 @@
         data.merchantConcentrations.slice(0, 2).forEach(mc => {
           const shareStr = mc.sharePercentage ? `${Number(mc.sharePercentage).toFixed(0)}%` : '';
           const tagClass = mc.severity === 'critical' ? 'tag-danger' : 'tag-warning';
+          const mcHover = buildHoverPopover(mc.hoverDetails, {
+            title: `${mc.merchant || 'Merchant'} · ${mc.category || 'Category'} Concentration`,
+            summary: mc.warning || `${mc.merchant} accounts for ${shareStr} of your ${mc.category} spend (${fmt(mc.totalSpend)}).`,
+            metrics: [
+              { label: 'Merchant Spend', value: fmt(mc.totalSpend) },
+              { label: 'Category Total', value: fmt(mc.categoryTotalSpend) },
+              { label: 'Category Share', value: shareStr || 'High' },
+              { label: 'Orders (Avg)', value: `${mc.txCount || 0} (${fmt(mc.avgTransactionAmount)})` }
+            ],
+            highlights: mc.actionableRecommendation ? [mc.actionableRecommendation] : [],
+            highlightsTitle: mc.actionableRecommendation ? 'Recommended Action' : ''
+          });
           radarItems.push(`
-            <div class="advisor-radar-row">
+            <div class="advisor-radar-row" tabindex="0">
               <div class="advisor-radar-info">
                 <span class="advisor-tag ${tagClass}">${escapeHtml(mc.merchant)}</span>
                 <strong class="advisor-radar-target">${escapeHtml(mc.category)} ${escapeHtml(shareStr)} concentration</strong>
+                <span class="advisor-hover-hint" aria-hidden="true">i</span>
               </div>
               <span class="advisor-radar-meta text-muted">${escapeHtml(fmt(mc.totalSpend))}</span>
+              ${mcHover}
             </div>
           `);
         });
@@ -7472,11 +7621,26 @@
           const benefitSuffix = isReturn ? '/ yr est. return' : '/ yr saved';
           const recId = rec.id || '';
           const targetCat = rec.targetCategory || '';
+          const impactLabel = isReturn ? 'Est. Return' : 'Est. Savings';
+          const recSteps = Array.isArray(rec.actionSteps) ? rec.actionSteps.filter(Boolean) : [];
+          const recHover = buildHoverPopover(rec.hoverDetails, {
+            title: rec.title || 'Prioritized Action Item',
+            summary: rec.description || rec.impactFormatted || `Potential impact: +${fmt(rec.annualSavings)} ${benefitSuffix}.`,
+            metrics: [
+              { label: `Monthly ${impactLabel}`, value: `${fmt(rec.monthlySavings || ((rec.annualSavings || 0) / 12))}/mo` },
+              { label: `Annual ${impactLabel}`, value: `${fmt(rec.annualSavings)}/yr` },
+              { label: 'Category', value: rec.category || targetCat || 'Optimization' },
+              { label: 'Priority', value: String(pillLabel).toUpperCase() }
+            ],
+            highlights: recSteps,
+            highlightsTitle: recSteps.length > 0 ? 'Action Steps' : ''
+          });
           actionItems.push(`
-            <div class="advisor-action-item" data-rec-card-id="${escapeHtml(recId)}">
+            <div class="advisor-action-item" data-rec-card-id="${escapeHtml(recId)}" tabindex="0">
               <div class="advisor-action-main">
                 <span class="advisor-priority-pill ${pillClass}">${escapeHtml(pillLabel)}</span>
-                <span class="advisor-action-title" title="${escapeHtml(rec.title)}">${escapeHtml(rec.title)}</span>
+                <span class="advisor-action-title">${escapeHtml(rec.title)}</span>
+                <span class="advisor-hover-hint" aria-hidden="true">i</span>
               </div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span class="advisor-action-benefit ${benefitClass} tabular-nums">+${escapeHtml(fmt(rec.annualSavings))} ${benefitSuffix}</span>
@@ -7487,6 +7651,7 @@
                   Reject
                 </button>
               </div>
+              ${recHover}
               ${this.buildAdvisorFeedbackDrawerHtml(recId, 'spending', targetCat, rec.title)}
             </div>
           `);
@@ -7530,13 +7695,27 @@
 
       if (altListEl) {
         if (alts.length > 0) {
-          altListEl.innerHTML = alts.slice(0, 4).map(alt => `
-            <div class="advisor-action-item" data-rec-card-id="${escapeHtml(alt.id)}" style="flex-wrap: wrap;">
+          altListEl.innerHTML = alts.slice(0, 4).map(alt => {
+            const altHover = buildHoverPopover(alt.hoverDetails, {
+              title: `${alt.itemName} → ${alt.alternativeProvider}`,
+              summary: alt.rationale || `Switch ${alt.itemName} to ${alt.alternativeProvider} to save ~${Number(alt.savingsPct) || 0}% (+${fmt(alt.annualSavings)}/yr).`,
+              metrics: [
+                { label: 'Monthly Savings', value: `${fmt(alt.monthlySavings || ((alt.annualSavings || 0) / 12))}/mo` },
+                { label: 'Annual Savings', value: `${fmt(alt.annualSavings)}/yr` },
+                { label: 'Reduction', value: `-${Number(alt.savingsPct) || 0}%` },
+                { label: 'Switching Effort', value: alt.switchingEffort || 'Low' }
+              ],
+              highlights: [],
+              highlightsTitle: ''
+            });
+            return `
+            <div class="advisor-action-item" data-rec-card-id="${escapeHtml(alt.id)}" tabindex="0" style="flex-wrap: wrap;">
               <div class="advisor-action-main" style="flex: 1; min-width: 220px;">
                 <span class="advisor-priority-pill pill-opportunity">${escapeHtml(alt.categoryTag || 'Alternative')}</span>
-                <span class="advisor-action-title" title="${escapeHtml(alt.itemName)}: ${escapeHtml(alt.alternativeProvider)}">
+                <span class="advisor-action-title">
                   <strong>${escapeHtml(alt.itemName)}:</strong> Switch to ${escapeHtml(alt.alternativeProvider)}
                 </span>
+                <span class="advisor-hover-hint" aria-hidden="true">i</span>
               </div>
               <div style="display: flex; align-items: center; gap: 0.45rem;">
                 <span class="advisor-action-benefit text-success tabular-nums">+${escapeHtml(fmt(alt.annualSavings))} / yr (-${Number(alt.savingsPct) || 0}%)</span>
@@ -7547,9 +7726,11 @@
                   Reject
                 </button>
               </div>
+              ${altHover}
               ${this.buildAdvisorFeedbackDrawerHtml(alt.id, 'recurring_alternative', alt.recurringId, `${alt.itemName} (${alt.alternativeProvider})`)}
             </div>
-          `).join('');
+          `;
+          }).join('');
         } else {
           altListEl.innerHTML = '<div class="advisor-empty-state"><span>✔</span> <span>All recurring providers are either optimal or confirmed via your feedback preferences.</span></div>';
         }

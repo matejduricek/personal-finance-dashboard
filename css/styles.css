@@ -3031,6 +3031,7 @@ html, body {
 }
 
 .advisor-radar-row {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3040,6 +3041,14 @@ html, body {
   border: 1px solid var(--border-color);
   border-radius: 0.4rem;
   font-size: 0.82rem;
+  cursor: help;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.advisor-radar-row:hover,
+.advisor-radar-row:focus-within {
+  border-color: rgba(56, 189, 248, 0.45);
+  z-index: 30;
 }
 
 .advisor-radar-info {
@@ -3062,6 +3071,7 @@ html, body {
 }
 
 .advisor-action-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3071,6 +3081,138 @@ html, body {
   border: 1px solid var(--border-color);
   border-radius: 0.4rem;
   font-size: 0.82rem;
+  cursor: help;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.advisor-action-item:hover,
+.advisor-action-item:focus-within {
+  border-color: rgba(56, 189, 248, 0.45);
+  z-index: 30;
+}
+
+.advisor-action-item button,
+.advisor-action-item select,
+.advisor-action-item input {
+  cursor: pointer;
+}
+
+.advisor-action-item input[type="text"] {
+  cursor: text;
+}
+
+/* Rich Hover Details Popover for Anomalies & Prioritized Action Items */
+.advisor-hover-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  border: 1px solid var(--border-color);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.advisor-hover-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 95;
+  width: min(390px, 88vw);
+  padding: 0.8rem 0.95rem;
+  border-radius: 0.65rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  color: var(--text-primary);
+  font-size: 0.77rem;
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  white-space: normal;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease, visibility 0.15s ease;
+}
+
+.advisor-radar-row:hover > .advisor-hover-popover,
+.advisor-radar-row:focus-within > .advisor-hover-popover,
+.advisor-action-item:hover > .advisor-hover-popover,
+.advisor-action-item:focus-within > .advisor-hover-popover {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.advisor-action-item:has(.advisor-feedback-drawer:not(.hidden)) > .advisor-hover-popover {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.advisor-hover-title {
+  font-weight: 700;
+  font-size: 0.81rem;
+  color: var(--primary);
+  margin-bottom: 0.35rem;
+}
+
+.advisor-hover-summary {
+  color: var(--text-secondary);
+  margin: 0 0 0.55rem 0;
+}
+
+.advisor-hover-metrics {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.advisor-hover-metric {
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.4rem;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-color);
+}
+
+.advisor-hover-metric-label {
+  display: block;
+  font-size: 0.67rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+}
+
+.advisor-hover-metric-val {
+  display: block;
+  font-weight: 700;
+  font-size: 0.77rem;
+  color: var(--text-primary);
+  margin-top: 0.05rem;
+}
+
+.advisor-hover-list-title {
+  font-weight: 700;
+  font-size: 0.71rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  margin: 0.35rem 0 0.25rem 0;
+}
+
+.advisor-hover-list {
+  margin: 0;
+  padding-left: 1.05rem;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
 }
 
 .advisor-action-main {

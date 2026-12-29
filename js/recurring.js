@@ -64,6 +64,32 @@
     VALID_GROUPS,
 
     /**
+     * Return the number of months covered by a renewal cadence (cadence takes priority).
+     * @param {string} cadence
+     * @returns {number}
+     */
+    getCadenceDivisor(cadence) {
+      const c = String(cadence || 'monthly').toLowerCase().trim();
+      if (c === 'annually' || c === 'annual' || c === 'yearly') return 12;
+      if (c === 'bi-annually' || c === 'semi-annually' || c === 'semiannually') return 6;
+      if (c === 'quarterly') return 3;
+      return 1;
+    },
+
+    /**
+     * Compute the normalized monthly equivalent amount for a recurring item
+     * in its own currency, based on its renewal cadence.
+     * @param {Object} item
+     * @returns {number}
+     */
+    getMonthlyAmount(item) {
+      if (!item || typeof item !== 'object') return 0;
+      const rawAmount = typeof item.amount === 'number' ? item.amount : parseFloat(item.amount) || 0;
+      const divisor = this.getCadenceDivisor(item.cadence);
+      return rawAmount / divisor;
+    },
+
+    /**
      * Evaluate whether a subscription is active, paused with active charges (leak),
      * or successfully cancelled based on its renewal cadence lookback window.
      * @param {Object} item - Recurring subscription item
@@ -405,11 +431,12 @@
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
         if (!item || item.active === false) continue;
-        const rawAmount = typeof item.amount === 'number' ? item.amount : parseFloat(item.amount) || 0;
+        // Cadence takes priority: derive monthly equivalent from cadence-period amount
+        const monthlyRawAmount = this.getMonthlyAmount(item);
         const itemCurr = String(item.currency || 'CZK').trim().toUpperCase();
         const amount = (itemCurr !== 'CZK' && Models && typeof Models.convertCurrency === 'function')
-          ? Models.convertCurrency(rawAmount, itemCurr, 'CZK', rates)
-          : rawAmount;
+          ? Models.convertCurrency(monthlyRawAmount, itemCurr, 'CZK', rates)
+          : monthlyRawAmount;
 
         if (item.group === 'fixed') {
           fixedTotal += amount;
@@ -981,7 +1008,8 @@
           if (mName && cName && (mName.includes(cName) || cName.includes(mName))) return true;
           if (roleTokens.length > 0 && roleTokens.some(tok => mName.includes(tok))) return true;
           if (monthlyCzk > 0) {
-            const mCzk = toCzk(Math.abs(Number(m.amount) || 0), m.currency || 'CZK');
+            const mMonthly = Math.abs(this.getMonthlyAmount(m));
+            const mCzk = toCzk(mMonthly, m.currency || 'CZK');
             if (mCzk > 0 && Math.abs(mCzk - monthlyCzk) / Math.max(mCzk, monthlyCzk) <= 0.05) {
               return true;
             }
@@ -1039,8 +1067,8 @@
         const totalCzk = groupTxs.reduce((s, t) => s + toCzk(Math.abs(Number(t.amount) || 0), t.currency || 'CZK'), 0);
         const perChargeCzk = totalCzk / Math.max(1, groupTxs.length);
         const monthlyCzk = divisor > 1 ? (perChargeCzk / divisor) : (totalCzk / Math.max(1, months.size || 1));
-        const monthlyAmt = Math.round(fromCzk(monthlyCzk, curr) * 100) / 100;
-        if (!(monthlyAmt > 0)) continue;
+        const cadenceAmt = Math.round(fromCzk(divisor > 1 ? perChargeCzk : monthlyCzk, curr) * 100) / 100;
+        if (!(cadenceAmt > 0)) continue;
 
         const label = cleanMerchantLabel(groupTxs[0]);
         const id = `auto_fixed_${slugify(label || key) || slugify(key)}`;
@@ -1057,14 +1085,14 @@
           id,
           name: label,
           group: 'fixed',
-          amount: monthlyAmt,
+          amount: cadenceAmt,
           currency: curr,
           paidFrom: groupTxs[0].accountType === 'credit' ? 'credit' : 'main',
           cadence,
           active: true,
           aiCsvDerived: true,
           aiCsvAction: 'added',
-          aiCsvExplanation: `Auto-detected fixed expense from ${groupTxs.length} CSV transaction(s) across ${Math.max(1, months.size)} month(s).`,
+          aiCsvExplanation: `Auto-detected ${cadence} fixed expense from ${groupTxs.length} CSV transaction(s) across ${Math.max(1, months.size)} month(s).`,
           notes: 'Auto-detected from CSV'
         });
       }
@@ -1180,9 +1208,9 @@
         const latest = sortedDesc[0];
         const { cadence, divisor } = inferCadence(groupTxs.map(t => t.date));
         const curr = String(latest.currency || dominantCurrency(groupTxs)).trim().toUpperCase();
-        const latestAmt = Math.abs(Number(latest.amount) || 0);
-        const monthlyAmt = Math.round((latestAmt / divisor) * 100) / 100;
-        if (!(monthlyAmt > 0)) continue;
+        const latestAmt = Math.round(Math.abs(Number(latest.amount) || 0) * 100) / 100;
+        const monthlyAmt = latestAmt / divisor;
+        if (!(latestAmt > 0)) continue;
 
         const monthlyCzk = toCzk(monthlyAmt, curr);
         const label = cleanMerchantLabel(latest);
@@ -1203,7 +1231,7 @@
           id,
           name: label,
           group: 'subscription',
-          amount: monthlyAmt,
+          amount: latestAmt,
           currency: curr,
           paidFrom: latest.accountType === 'credit' ? 'credit' : 'main',
           cadence,

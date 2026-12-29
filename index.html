@@ -19,7 +19,7 @@
       <div class="brand-text-wrap">
         <h1 class="brand-title">Personal Finance Dashboard</h1>
         <div class="brand-version-row">
-          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.0-beta.9</button>
+          <button type="button" id="app-version-label" class="brand-version-btn" title="Current version — Click to check GitHub for updates">v0.1.0-beta.10</button>
           <a id="app-update-badge" class="brand-update-badge hidden" href="https://github.com/matejduricek/personal-finance-dashboard/releases" target="_blank" rel="noopener noreferrer" title="A newer version is available on GitHub">
             Update Available
           </a>
@@ -1576,22 +1576,6 @@
           </div>
 
           <div class="form-row">
-            <div class="form-group col-6">
-              <label for="rec-group">Budget Group</label>
-              <select id="rec-group" class="form-select" style="width: 100%;">
-                <option value="fixed">Fixed Expenses</option>
-                <option value="variable">Variable Expenses</option>
-                <option value="investment">Recurring Investments</option>
-                <option value="subscription">Subscriptions</option>
-              </select>
-            </div>
-            <div class="form-group col-6">
-              <label for="rec-amount">Monthly Amount (<span id="rec-curr-label">EUR</span>)</label>
-              <input type="number" id="rec-amount" step="0.01" min="0" class="form-input" required placeholder="0.00">
-            </div>
-          </div>
-
-          <div class="form-row">
             <div class="form-group col-4">
               <label for="rec-paid-from">Paid From Account</label>
               <select id="rec-paid-from" class="form-select" style="width: 100%;">
@@ -1617,6 +1601,23 @@
                 <option value="bi-annually">Bi-Annually (6 Months)</option>
                 <option value="annually">Annually (Yearly)</option>
               </select>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group col-6">
+              <label for="rec-group">Budget Group</label>
+              <select id="rec-group" class="form-select" style="width: 100%;">
+                <option value="fixed">Fixed Expenses</option>
+                <option value="variable">Variable Expenses</option>
+                <option value="investment">Recurring Investments</option>
+                <option value="subscription">Subscriptions</option>
+              </select>
+            </div>
+            <div class="form-group col-6">
+              <label for="rec-amount"><span id="rec-amount-type-label">Monthly Amount</span> (<span id="rec-curr-label">EUR</span>)</label>
+              <input type="number" id="rec-amount" step="0.01" min="0" class="form-input" required placeholder="0.00">
+              <div id="rec-monthly-preview" class="text-muted hidden" style="font-size: 0.74rem; margin-top: 0.25rem;"></div>
             </div>
           </div>
 

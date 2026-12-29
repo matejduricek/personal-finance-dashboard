@@ -1294,6 +1294,19 @@
           message = `${cat} spend of ${_round2(currentSpend)} ${currency} is ${actualRatio === Infinity ? 'new spend' : actualRatio.toFixed(2) + 'x'} of the baseline (${_round2(baselineMean)} ${currency}), exceeding historical average by +${_round2(actualExcess)} ${currency}.`;
         }
 
+        const effectiveSpend = isProjected ? projectedSpend : currentSpend;
+        const effectiveExcess = isProjected ? projectedExcess : actualExcess;
+        const effectiveRatio = isProjected ? projectedRatio : actualRatio;
+        const hoverMetrics = [
+          { label: isProjected ? 'Projected Spend' : 'Actual Spend', value: `${_round2(effectiveSpend)} ${currency}` },
+          { label: 'Rolling Baseline', value: `${_round2(baselineMean)} ${currency}` },
+          { label: 'Excess', value: `+${_round2(effectiveExcess)} ${currency}` },
+          { label: 'Transactions', value: `${(catTxs[cat] || []).length} in ${targetMonth}` }
+        ];
+        const hoverHighlights = topTransactions.map(t =>
+          `${t.date || ''} · ${t.merchant || 'Transaction'}: ${Math.abs(Number(t.amount) || 0)} ${currency}`
+        );
+
         alerts.push({
           category: cat,
           month: targetMonth,
@@ -1315,7 +1328,14 @@
           isProjectedSpike: isProjected,
           txCount: (catTxs[cat] || []).length,
           topTransactions,
-          message
+          message,
+          hoverDetails: {
+            title: `${cat} Spending Spike (${targetMonth})`,
+            summary: message,
+            metrics: hoverMetrics,
+            highlights: hoverHighlights,
+            highlightsTitle: hoverHighlights.length > 0 ? 'Top Contributing Transactions' : ''
+          }
         });
       }
     }
@@ -1483,7 +1503,19 @@
             warning,
             actionableRecommendation,
             currency,
-            period: filterMonth || 'all_time'
+            period: filterMonth || 'all_time',
+            hoverDetails: {
+              title: `${merchant} · ${cat} Concentration`,
+              summary: warning || `${merchant} accounts for ${_round2(share * 100)}% of ${cat} spending.`,
+              metrics: [
+                { label: 'Merchant Spend', value: `${_round2(mSpend)} ${currency}` },
+                { label: 'Category Total', value: `${_round2(catTotal)} ${currency}` },
+                { label: 'Category Share', value: `${_round2(share * 100)}%` },
+                { label: 'Orders (Avg)', value: `${txCount} (${avgAmount} ${currency})` }
+              ],
+              highlights: actionableRecommendation ? [actionableRecommendation] : [],
+              highlightsTitle: actionableRecommendation ? 'Recommended Action' : ''
+            }
           });
         }
       }
@@ -2120,13 +2152,28 @@
         ? `${verb} ${Math.round(monthlyVal).toLocaleString('en-US').replace(/,/g, ' ')} CZK/mo (${Math.round(annualVal).toLocaleString('en-US').replace(/,/g, ' ')} CZK/yr)`
         : `${verb} ${Math.round(monthlyVal).toLocaleString('en-US')} ${currency}/mo (${Math.round(annualVal).toLocaleString('en-US')} ${currency}/yr)`;
 
+      const steps = Array.isArray(rec.actionSteps) ? rec.actionSteps.filter(Boolean) : [];
+      const impactLabel = benefitType === 'investment_return' ? 'Est. Return' : 'Est. Savings';
+
       return {
         ...rec,
         benefitType,
         currency,
         annualSavings: annualVal,
         monthlySavings: monthlyVal,
-        impactFormatted: formatted
+        impactFormatted: formatted,
+        hoverDetails: {
+          title: rec.title || 'Prioritized Action Item',
+          summary: rec.description || formatted,
+          metrics: [
+            { label: `Monthly ${impactLabel}`, value: `${_round2(monthlyVal)} ${currency}/mo` },
+            { label: `Annual ${impactLabel}`, value: `${_round2(annualVal)} ${currency}/yr` },
+            { label: 'Category', value: rec.category || rec.targetCategory || 'Optimization' },
+            { label: 'Priority', value: String(rec.priority || 'medium').toUpperCase() }
+          ],
+          highlights: steps,
+          highlightsTitle: steps.length > 0 ? 'Action Steps' : ''
+        }
       };
     });
 
@@ -3317,7 +3364,19 @@
           annualSavings: conv(annualSavingsCZK),
           savingsPct: Math.round((monthlySavingsCZK / combinedCZK) * 100),
           switchingEffort: 'Low (5 mins in account settings)',
-          rationale: 'Consolidating multiple standalone Netflix subscriptions into a single primary plan with an official Extra Member slot preserves separate logins at ~30% lower combined cost.'
+          rationale: 'Consolidating multiple standalone Netflix subscriptions into a single primary plan with an official Extra Member slot preserves separate logins at ~30% lower combined cost.',
+          hoverDetails: {
+            title: `${netflixItems.map(i => i.name).join(' + ')} → Consolidated Plan`,
+            summary: 'Consolidating multiple standalone Netflix subscriptions into a single primary plan with an official Extra Member slot preserves separate logins at ~30% lower combined cost.',
+            metrics: [
+              { label: 'Monthly Savings', value: `${conv(monthlySavingsCZK)} ${currency}/mo` },
+              { label: 'Annual Savings', value: `${conv(annualSavingsCZK)} ${currency}/yr` },
+              { label: 'Reduction', value: `-${Math.round((monthlySavingsCZK / combinedCZK) * 100)}%` },
+              { label: 'Switching Effort', value: 'Low (5 mins)' }
+            ],
+            highlights: [],
+            highlightsTitle: ''
+          }
         });
       }
     }
@@ -3328,7 +3387,11 @@
       if (handledIds.has(itemId)) continue;
 
       const nameNorm = String(item.name || '').trim().toLowerCase();
-      const amountCZK = _round2(_convertToCurrency(Number(item.amount) || 0, item.currency || 'CZK', 'CZK', rates));
+      const cadenceRaw = String(item.cadence || 'monthly').toLowerCase().trim();
+      const cadenceDiv = (cadenceRaw === 'annually' || cadenceRaw === 'annual' || cadenceRaw === 'yearly')
+        ? 12
+        : ((cadenceRaw === 'bi-annually' || cadenceRaw === 'semi-annually' || cadenceRaw === 'semiannually') ? 6 : (cadenceRaw === 'quarterly' ? 3 : 1));
+      const amountCZK = _round2(_convertToCurrency((Number(item.amount) || 0) / cadenceDiv, item.currency || 'CZK', 'CZK', rates));
       if (amountCZK <= 0) continue;
 
       // Skip items that have no realistic retail switch (e.g. core Rent, statutory pension/retirement)
@@ -3416,7 +3479,19 @@
         annualSavings: conv(annualSavingsCZK),
         savingsPct: Math.round((monthlySavingsCZK / amountCZK) * 100),
         switchingEffort: matchedSpec.switchingEffort || 'Low',
-        rationale: matchedSpec.rationale
+        rationale: matchedSpec.rationale,
+        hoverDetails: {
+          title: `${item.name} → ${matchedSpec.alternativeProvider}`,
+          summary: matchedSpec.rationale || `Switching ${item.name} to ${matchedSpec.alternativeProvider} can reduce your recurring cost.`,
+          metrics: [
+            { label: 'Monthly Savings', value: `${conv(monthlySavingsCZK)} ${currency}/mo` },
+            { label: 'Annual Savings', value: `${conv(annualSavingsCZK)} ${currency}/yr` },
+            { label: 'Reduction', value: `-${Math.round((monthlySavingsCZK / amountCZK) * 100)}%` },
+            { label: 'Switching Effort', value: matchedSpec.switchingEffort || 'Low' }
+          ],
+          highlights: [],
+          highlightsTitle: ''
+        }
       });
     }
 
